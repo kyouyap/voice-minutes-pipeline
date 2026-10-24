@@ -13,6 +13,8 @@
 
 本文は人が読み返すためのものです。時刻・ID・根拠番号は表示せず、内部の原文対応表に保持します。話者名が分からなければ「話者不明」とし、提案や希望から決定・ToDoを作りません。[出力例](docs/superpowers/specs/2026-10-24-detailed-conversation-records-output-examples.md) と [設計](docs/superpowers/specs/2026-10-24-detailed-conversation-records-design.md) を参照してください。
 
+決定・ToDo・未決事項は、後の発言による取り消し・完了・解決も照合します。期限の変更は明示された表記で反映し、変更前の経緯は詳細記録に残します。
+
 過去の保存済みページや旧形式で投稿待ちの記録を自動で作り直すことはありません。旧形式の完成JSONがある録音は、その内容で処理を続けます。
 
 ## 動作
@@ -96,7 +98,7 @@ uv run --locked python scripts/build_shortcuts.py --sign
 
 テストのASR・Codex・Notionは明示した代替実装を使います。実サービスの認識精度やiPhone動作の証明ではありません。
 
-実際のCodexで、架空の4カテゴリと混在会話を評価する場合は次を実行します。結果はローカルの `.runtime/evaluations/` へ保存し、Notionへは投稿しません。
+実際のCodexで、架空の4カテゴリと混在会話、作業の取り消し・完了・期限変更を評価する場合は次を実行します。結果はローカルの `.runtime/evaluations/` へ保存し、Notionへは投稿しません。
 
 ```sh
 ./.venv/bin/python scripts/evaluate_records.py

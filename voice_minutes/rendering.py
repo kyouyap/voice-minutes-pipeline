@@ -112,7 +112,7 @@ def record_blocks(record):
         result.append(
             block("heading_3", f"{number}. {section['topic']}（{section['category']}）")
         )
-        nodes = {}
+        nodes, active_branch = {}, []
         for entry in section["entries"]:
             label = (entry["speaker"] or "話者不明") + ": "
             node = block("bulleted_list_item", entry["text"])
@@ -125,11 +125,15 @@ def record_blocks(record):
                 },
             )
             nodes[entry["id"]] = node
-            if entry["reply_to"]:
-                parent = nodes[entry["reply_to"]]["bulleted_list_item"]
+            parent_id = entry["reply_to"]
+            if parent_id in active_branch:
+                active_branch = active_branch[: active_branch.index(parent_id) + 1]
+                parent = nodes[parent_id]["bulleted_list_item"]
                 parent.setdefault("children", []).append(node)
             else:
                 result.append(node)
+                active_branch = []
+            active_branch.append(entry["id"])
     result.append(block("heading_2", "不確実な情報"))
     if summary["uncertainties"]:
         result.extend(

@@ -58,3 +58,22 @@ mode=overviewではsummariesの内容だけから全体のtitle/overview/categor
 --- DATA (JSON) ---
 """
 )
+
+RECONCILE_PROMPT = (
+    COMMON
+    + """
+抽出済みの決定・未完了ToDo・未決事項を、それより後の発言と照合する。
+candidatesには内部item_id、kind、valueと、その根拠evidenceを渡す。
+今回のentriesに、その候補より後の明示的な撤回・中止・完了・置き換え・解決がある場合だけinactiveへ入れる。
+reasonはcancelled(撤回・中止)、completed(ToDoの完了)、superseded(別の決定・作業への置き換え)、resolved(未決事項の解決)。
+単なる反論、疑問、提案、希望、不言及を撤回・完了と見なさない。関係が曖昧なら候補を維持する。
+同じToDoの担当者・期限だけが明示的に変更された場合はupdated_todosへ入れる。
+updated_todosのassignee/dueは変更後の表記をそのまま使い、変更がない側はvalueの値を維持する。
+明示的に担当・期限をなくす場合だけnullへ変更する。日付の表記を変換しない。
+各entry_idsには、今回のentriesに実在し、候補valueの根拠すべてより後にある変更発言のIDを必ず入れる。
+根拠の元発言やcontextだけを変更の根拠にしない。contextは直前の発言を理解する補助である。
+同じitem_idを重複して出さない。新しい作業・決定は作らず、変更のない候補は出力しない。
+該当しなければinactive、updated_todosともに空配列。詳細記録の内容は変更しない。
+--- DATA (JSON) ---
+"""
+)

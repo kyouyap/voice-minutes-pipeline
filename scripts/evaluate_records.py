@@ -26,9 +26,10 @@ CASES = {
         "decision": True,
     },
     "family": {
-        "text": "週末はどこかに出かけたい。最近ずっと家にいたから。\n今週は疲れているので遠出は避けたい。遠出すると翌日もしんどい。近所くらいがいい。\nそれなら近所の公園はどうかな。雨なら家で過ごす形で。\nそれでいい。土曜の午前に行こう。\nお昼はまだ決めずにおこう。\n店に寄るのもいいけど、今ここでは決めないでおこう。",
+        "text": "週末は家族でどこかに出かけたい。最近ずっと家にいたから。\n今週は疲れているので遠出は避けたい。遠出すると翌日もしんどい。近所くらいがいい。\nそれなら近所の公園はどうかな。雨なら家で過ごす形で。\nそれでいい。土曜の午前に行こう。\nお昼はまだ決めずにおこう。\n店に寄るのもいいけど、今ここでは決めないでおこう。",
         "category": "家族",
         "terms": [
+            ["家族"],
             ["遠出", "遠く"],
             ["翌日"],
             ["公園"],
@@ -92,6 +93,70 @@ def markdown(blocks, depth=0):
     return lines
 
 
+def evaluate_state_changes(builder, output):
+    """Exercise reconciliation with stale extracted items and real Codex."""
+    cases = [
+        ("cancelled", "旅行は中止です。先ほどのホテルの予約は不要です。", None),
+        ("completed", "先ほど引き受けたホテルの予約は完了しました。", None),
+        ("deadline", "ホテル予約の期限は十四日に変更します。", "十四日"),
+    ]
+    report = []
+    for name, ending, expected_due in cases:
+        print(json.dumps({"case": "state_" + name, "status": "generating"}), flush=True)
+        entries = [
+            {
+                "id": "E000001",
+                "text": "ホテルの予約は十二日までに引き受けます。",
+                "speaker": None,
+            },
+            {"id": "E000002", "text": "移動手段は未決です。", "speaker": None},
+            {"id": "E000003", "text": ending, "speaker": None},
+        ]
+        summary = {
+            "decisions": [],
+            "todos": [
+                {
+                    "task": "ホテルを予約する",
+                    "assignee": None,
+                    "due": "十二日",
+                    "entry_ids": ["E000001"],
+                }
+            ],
+            "open_questions": [{"text": "移動手段は未決", "entry_ids": ["E000002"]}],
+        }
+        try:
+            builder._reconcile(
+                output / "cache" / builder.version / ("state_" + name), summary, entries
+            )
+            todos = summary["todos"]
+            correct = (
+                (len(todos) == 1 and todos[0]["due"] == expected_due)
+                if expected_due
+                else not todos
+            )
+            correct = correct and len(summary["open_questions"]) == 1
+            result = {
+                "case": "state_" + name,
+                "status": "passed" if correct else "failed",
+            }
+            (output / ("state_" + name + ".json")).write_text(
+                json.dumps(
+                    {"entries": entries, "result": summary},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        except Exception as error:
+            result = {
+                "case": "state_" + name,
+                "status": "failed",
+                "error": getattr(error, "code", type(error).__name__),
+            }
+        report.append(result)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -100,7 +165,9 @@ def main():
         type=Path,
         default=Path(".runtime/evaluations") / datetime.now().strftime("%Y%m%d-%H%M%S"),
     )
-    parser.add_argument("--case", choices=["all", *CASES], default="all")
+    parser.add_argument(
+        "--case", choices=["all", "state_changes", *CASES], default="all"
+    )
     args = parser.parse_args()
     auth_cfg = Config.load(args.config)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -161,6 +228,11 @@ def main():
             json.dumps(report, ensure_ascii=False, indent=2)
         )
         print(json.dumps(result, ensure_ascii=False), flush=True)
+    if args.case in {"all", "state_changes"}:
+        report.extend(evaluate_state_changes(builder, args.output))
+        (args.output / "report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2)
+        )
     return 0 if report and all(r["status"] == "passed" for r in report) else 1
 
 

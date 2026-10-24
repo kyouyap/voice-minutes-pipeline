@@ -11,10 +11,11 @@ from jsonschema import Draft202012Validator
 
 from .pipeline import Retryable
 from .pipeline import atomic_json
-from .prompts import DETAIL_PROMPT, SUMMARY_PROMPT
+from .prompts import DETAIL_PROMPT, RECONCILE_PROMPT, SUMMARY_PROMPT
 
 PART_SCHEMA = Path(__file__).with_name("record-part.schema.json")
 SUMMARY_SCHEMA = Path(__file__).with_name("record-summary.schema.json")
+RECONCILE_SCHEMA = Path(__file__).with_name("record-reconcile.schema.json")
 CATEGORIES = ("打ち合わせ", "家族", "アイデア", "雑談")
 
 
@@ -43,11 +44,13 @@ def source_units(transcript):
             or start < 0
             or end < start
         ):
-            continue
+            break
         position = text.find(segment_text, cursor)
-        if position >= 0:
-            spans.append((position, position + len(segment_text), start, end))
-            cursor = position + len(segment_text)
+        if position < 0:
+            # After a mismatch, repeated text cannot establish its source position.
+            break
+        spans.append((position, position + len(segment_text), start, end))
+        cursor = position + len(segment_text)
     units = []
     for match in re.finditer(
         r"[^。！？!?\n]*(?:[。！？!?]+[ \t\r]*(?:\n[ \t\r]*)?|\n+|$)", text
@@ -201,38 +204,36 @@ def validate_record(record):
         validate_part(
             {"sections": part_sections, "excluded": record["excluded"]}, units
         )
-        summary = record["summary"]
-        schema_validator(SUMMARY_SCHEMA).validate(summary)
-        references = [summary["overview_refs"]]
-        for key in (
-            "highlights",
-            "decisions",
-            "todos",
-            "open_questions",
-            "uncertainties",
-        ):
-            references.extend(item["entry_ids"] for item in summary[key])
-        for refs in references:
-            if (entries and not refs) or any(ref not in by_id for ref in refs):
-                raise ValueError("summary reference")
-        if any(
-            name not in explicit_speakers(units) for name in summary["participants"]
-        ):
-            raise ValueError("participants")
-        for todo in summary["todos"]:
-            evidence = " ".join(
-                by_id[i]["text"] + " " + (by_id[i]["speaker"] or "")
-                for i in todo["entry_ids"]
-            )
-            if any(
-                todo[key] is not None and todo[key] not in evidence
-                for key in ("assignee", "due")
-            ):
-                raise ValueError("task attribution")
+        _validate_summary(record["summary"], by_id, explicit_speakers(units))
     except Exception as error:
         if isinstance(error, Retryable):
             raise
         raise Retryable("record_invalid_contract") from None
+
+
+def _validate_summary(summary, by_id, speakers):
+    schema_validator(SUMMARY_SCHEMA).validate(summary)
+    references = [summary["overview_refs"]]
+    for key in ("highlights", "decisions", "todos", "open_questions", "uncertainties"):
+        references.extend(item["entry_ids"] for item in summary[key])
+    for refs in references:
+        if (by_id and not refs) or any(ref not in by_id for ref in refs):
+            raise ValueError("summary reference")
+    if any(name not in speakers for name in summary["participants"]):
+        raise ValueError("participants")
+    for todo in summary["todos"]:
+        _validate_attribution(todo, by_id)
+
+
+def _validate_attribution(todo, by_id):
+    evidence = " ".join(
+        by_id[i]["text"] + " " + (by_id[i]["speaker"] or "") for i in todo["entry_ids"]
+    )
+    if any(
+        todo[key] is not None and todo[key] not in evidence
+        for key in ("assignee", "due")
+    ):
+        raise ValueError("task attribution")
 
 
 def _batches(items, limit, measure):
@@ -256,10 +257,15 @@ class RecordBuilder:
         version = (
             DETAIL_PROMPT
             + SUMMARY_PROMPT
-            + "units800/detail6000/summary6000/context2-v2"
+            + RECONCILE_PROMPT
+            + "units800/detail6000/summary6000/context2-v3"
             + cfg.codex_model
         ).encode()
-        version += PART_SCHEMA.read_bytes() + SUMMARY_SCHEMA.read_bytes()
+        version += (
+            PART_SCHEMA.read_bytes()
+            + SUMMARY_SCHEMA.read_bytes()
+            + RECONCILE_SCHEMA.read_bytes()
+        )
         self.version = hashlib.sha256(version).hexdigest()
 
     def _cached(self, folder, data, prompt, schema, validate):
@@ -311,8 +317,8 @@ class RecordBuilder:
     def _metadata(self, folder, data, available, speakers):
         def validate(value):
             try:
-                schema_validator(SUMMARY_SCHEMA).validate(value)
-                refs = [value["overview_refs"]]
+                _validate_summary(value, available, speakers)
+                owned = {e["id"] for e in data.get("entries", [])}
                 for key in (
                     "highlights",
                     "decisions",
@@ -320,18 +326,103 @@ class RecordBuilder:
                     "open_questions",
                     "uncertainties",
                 ):
-                    refs.extend(item["entry_ids"] for item in value[key])
-                if any(
-                    not group or any(ref not in available for ref in group)
-                    for group in refs
-                ):
-                    raise ValueError("summary reference")
-                if any(name not in speakers for name in value["participants"]):
-                    raise ValueError("participants")
+                    if any(
+                        not owned.intersection(item["entry_ids"]) for item in value[key]
+                    ):
+                        raise ValueError("summary ownership")
+                if data["mode"] == "overview" and value["participants"]:
+                    raise ValueError("overview participants")
             except Exception:
                 raise Retryable("record_invalid_summary") from None
 
         return self._cached(folder, data, SUMMARY_PROMPT, SUMMARY_SCHEMA, validate)
+
+    def _reconcile(self, folder, summary, entries):
+        by_id = {e["id"]: e for e in entries}
+        positions = {e["id"]: i for i, e in enumerate(entries)}
+        candidates = {}
+        for kind in ("decisions", "todos", "open_questions"):
+            for value in summary[kind]:
+                item_id = f"I{len(candidates) + 1:06}"
+                candidates[item_id] = {"item_id": item_id, "kind": kind, "value": value}
+        previous = []
+        for group in _batches(entries, 6000, lambda e: len(e["text"]) + 100):
+            eligible = [
+                item | {"evidence": [by_id[r] for r in item["value"]["entry_ids"]]}
+                for item in candidates.values()
+                if max(positions[r] for r in item["value"]["entry_ids"])
+                < positions[group[-1]["id"]]
+            ]
+            for batch in _batches(
+                eligible, 6000, lambda c: len(json.dumps(c, ensure_ascii=False))
+            ):
+                offered = {c["item_id"]: c for c in batch}
+                current = {e["id"] for e in group}
+
+                def validate(value):
+                    try:
+                        schema_validator(RECONCILE_SCHEMA).validate(value)
+                        seen = set()
+                        for action in value["inactive"] + value["updated_todos"]:
+                            item_id = action["item_id"]
+                            if item_id not in offered or item_id in seen:
+                                raise ValueError("candidate reference")
+                            seen.add(item_id)
+                            item = offered[item_id]
+                            last = max(positions[r] for r in item["value"]["entry_ids"])
+                            if any(
+                                r not in current or positions[r] <= last
+                                for r in action["entry_ids"]
+                            ):
+                                raise ValueError("later evidence")
+                            reason = action.get("reason")
+                            if reason == "completed" and item["kind"] != "todos":
+                                raise ValueError("completed non-task")
+                            if (
+                                reason == "resolved"
+                                and item["kind"] != "open_questions"
+                            ):
+                                raise ValueError("resolved non-question")
+                            if reason is None:
+                                if item["kind"] != "todos":
+                                    raise ValueError("updated non-task")
+                                updated = item["value"] | {
+                                    k: action[k] for k in ("assignee", "due")
+                                }
+                                updated["entry_ids"] = (
+                                    item["value"]["entry_ids"] + action["entry_ids"]
+                                )
+                                _validate_attribution(updated, by_id)
+                    except Exception:
+                        raise Retryable("record_invalid_reconciliation") from None
+
+                data = {
+                    "mode": "reconcile",
+                    "candidates": batch,
+                    "entries": group,
+                    "context": previous[-2:],
+                }
+                value = self._cached(
+                    folder, data, RECONCILE_PROMPT, RECONCILE_SCHEMA, validate
+                )
+                for action in value["inactive"]:
+                    del candidates[action["item_id"]]
+                for action in value["updated_todos"]:
+                    item = candidates[action["item_id"]]
+                    item["value"] = item["value"] | {
+                        "assignee": action["assignee"],
+                        "due": action["due"],
+                        "entry_ids": list(
+                            dict.fromkeys(
+                                item["value"]["entry_ids"] + action["entry_ids"]
+                            )
+                        ),
+                    }
+            previous.extend(group)
+        for kind in ("decisions", "todos", "open_questions"):
+            summary[kind] = [
+                item["value"] for item in candidates.values() if item["kind"] == kind
+            ]
 
     def _summary(self, folder, sections, speakers):
         entries = [
@@ -360,20 +451,8 @@ class RecordBuilder:
                 "context": previous[-2:],
                 "allowed_speakers": sorted(speakers),
             }
-            available = {e["id"] for e in group + previous[-2:]}
+            available = {e["id"]: e for e in group + previous[-2:]}
             summary = self._metadata(folder, data, available, speakers)
-            owned = {e["id"] for e in group}
-            for key in (
-                "highlights",
-                "decisions",
-                "todos",
-                "open_questions",
-                "uncertainties",
-            ):
-                if any(
-                    not owned.intersection(item["entry_ids"]) for item in summary[key]
-                ):
-                    raise Retryable("record_invalid_summary")
             summaries.append(summary)
             previous.extend(group)
         result = dict(summaries[0])
@@ -393,6 +472,7 @@ class RecordBuilder:
                         seen.add(fingerprint)
                         combined.append(item)
             result[key] = combined
+        self._reconcile(folder, result, entries)
         overviews = [
             {k: s[k] for k in ("title", "overview", "category", "overview_refs")}
             for s in summaries
@@ -407,7 +487,8 @@ class RecordBuilder:
             for group in _batches(
                 overviews, 10000, lambda s: len(json.dumps(s, ensure_ascii=False))
             ):
-                available = {ref for s in group for ref in s["overview_refs"]}
+                refs = {ref for s in group for ref in s["overview_refs"]}
+                available = {e["id"]: e for e in entries if e["id"] in refs}
                 value = self._metadata(
                     folder,
                     {

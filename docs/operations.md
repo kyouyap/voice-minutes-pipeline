@@ -60,7 +60,7 @@
 | minutes_invalid_json | Minutesのバージョンと `transcribe --json --language ja` の契約を確認 |
 | invalid_audio / empty_transcript | 原音が再生可能か、途中保存や無音かを確認 |
 | codex_invalid_schema | 利用モデルとCLIを確認。再試行後も続く場合、原音と出力JSONをローカルで確認 |
-| record_invalid_part / record_invalid_summary / record_invalid_contract | 詳細の欠落・重複・参照不正・推測された名前や期限などを受理しなかった。原文と版付きチェックポイントを保持して再試行する |
+| record_invalid_part / record_invalid_summary / record_invalid_contract / record_invalid_reconciliation | 詳細の欠落・重複・参照不正・推測された名前や期限などを受理しなかった。原文と検証済みのチェックポイントを保持して再試行する。不正な生成結果は再利用せず作り直す |
 | record_source_mismatch | 新形式の記録が対象の文字起こしと一致しない。別の録音のJSONを流用せず、原文とキャッシュを確認する |
 | notion_append_unconfirmed | 詳細追記の成否不明。未確認の追記を再送せず、Notionの内容とマニフェストの照合を継続する |
 | notion_content_mismatch / notion_manifest_changed / notion_manifest_invalid | 投稿先の内容や凍結した投稿計画が変わっている。自動上書き・削除・二重追記はしない。ローカルのマニフェストとNotionページを確認する |

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["inactive", "updated_todos"],
+  "properties": {
+    "inactive": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item_id", "reason", "entry_ids"],
+        "properties": {
+          "item_id": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "enum": ["cancelled", "completed", "superseded", "resolved"]},
+          "entry_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    "updated_todos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item_id", "assignee", "due", "entry_ids"],
+        "properties": {
+          "item_id": {"type": "string", "minLength": 1},
+          "assignee": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 200}, {"type": "null"}]},
+          "due": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 200}, {"type": "null"}]},
+          "entry_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}

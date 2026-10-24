@@ -68,6 +68,8 @@ def record_fixture(text="上限は3万円です。まだ決めていません。
 def fake_generation(data, **kwargs):
     if data["mode"] == "detail":
         return part_for(data["units"])
+    if data["mode"] == "reconcile":
+        return {"inactive": [], "updated_todos": []}
     if data["mode"] == "overview":
         refs = list(
             dict.fromkeys(r for s in data["summaries"] for r in s["overview_refs"])
@@ -158,6 +160,183 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(Retryable):
             RecordBuilder(self.cfg, generate)({"text": "合意していません。"})
 
+    def test_retry_regenerates_summary_with_unsupported_due_date(self):
+        corrected, summary_calls = False, []
+
+        def generate(data, **kwargs):
+            result = fake_generation(data, **kwargs)
+            if data["mode"] == "summary":
+                summary_calls.append(data["mode"])
+                result["todos"] = [
+                    {
+                        "task": "予約する",
+                        "assignee": None,
+                        "due": "十二日" if corrected else "12日",
+                        "entry_ids": [data["entries"][0]["id"]],
+                    }
+                ]
+            return result
+
+        transcript = {"text": "十二日までに予約を引き受けます。"}
+        builder = RecordBuilder(self.cfg, generate)
+        with self.assertRaises(Retryable):
+            builder(transcript)
+        corrected = True
+        record = builder(transcript)
+        self.assertEqual(record["summary"]["todos"][0]["due"], "十二日")
+        self.assertEqual(len(summary_calls), 2)
+
+    def test_later_cancellation_or_completion_removes_stale_todo(self):
+        for ending, reason in (
+            ("旅行は中止です。先ほどのホテルの予約は不要です。", "cancelled"),
+            ("先ほど引き受けたホテルの予約は完了しました。", "completed"),
+        ):
+            with self.subTest(reason=reason):
+                requests = []
+
+                def generate(data, **kwargs):
+                    result = fake_generation(data, **kwargs)
+                    text = "".join(e["text"] for e in data.get("entries", []))
+                    if data["mode"] == "summary" and "引き受けます" in text:
+                        ref = next(
+                            e["id"]
+                            for e in data["entries"]
+                            if "引き受けます" in e["text"]
+                        )
+                        result["todos"] = [
+                            {
+                                "task": "ホテルを予約する",
+                                "assignee": None,
+                                "due": None,
+                                "entry_ids": [ref],
+                            }
+                        ]
+                    if data["mode"] == "reconcile":
+                        requests.append(data)
+                        refs = [
+                            e["id"]
+                            for e in data["entries"]
+                            if "不要です" in e["text"] or "完了しました" in e["text"]
+                        ]
+                        if refs:
+                            result["inactive"] = [
+                                {
+                                    "item_id": c["item_id"],
+                                    "reason": reason,
+                                    "entry_ids": refs,
+                                }
+                                for c in data["candidates"]
+                            ]
+                    return result
+
+                text = (
+                    "ホテルの予約を引き受けます。"
+                    + "最近の天気の話です。" * 600
+                    + ending
+                )
+                record = RecordBuilder(self.cfg, generate)({"text": text})
+                self.assertEqual(record["summary"]["todos"], [])
+                self.assertTrue(requests)
+                self.assertEqual(
+                    "".join(
+                        e["text"] for s in record["sections"] for e in s["entries"]
+                    ),
+                    text,
+                )
+
+    def test_later_deadline_change_updates_todo_and_preserves_unrelated_item(self):
+        def generate(data, **kwargs):
+            result = fake_generation(data, **kwargs)
+            text = "".join(e["text"] for e in data.get("entries", []))
+            if data["mode"] == "summary" and "引き受けます" in text:
+                ref = data["entries"][0]["id"]
+                result["todos"] = [
+                    {
+                        "task": "ホテルを予約する",
+                        "assignee": None,
+                        "due": "十二日",
+                        "entry_ids": [ref],
+                    }
+                ]
+                result["open_questions"] = [
+                    {"text": "移動手段は未決", "entry_ids": [data["entries"][1]["id"]]}
+                ]
+            if data["mode"] == "reconcile":
+                refs = [e["id"] for e in data["entries"] if "十四日" in e["text"]]
+                if refs:
+                    result["updated_todos"] = [
+                        {
+                            "item_id": c["item_id"],
+                            "assignee": None,
+                            "due": "十四日",
+                            "entry_ids": refs,
+                        }
+                        for c in data["candidates"]
+                        if c["kind"] == "todos"
+                    ]
+            return result
+
+        text = (
+            "ホテルの予約は十二日までに引き受けます。移動手段は未決です。"
+            + "最近の天気の話です。" * 600
+            + "ホテル予約の期限は十四日に変更します。"
+        )
+        record = RecordBuilder(self.cfg, generate)({"text": text})
+        self.assertEqual(record["summary"]["todos"][0]["due"], "十四日")
+        self.assertEqual(len(record["summary"]["todos"][0]["entry_ids"]), 2)
+        self.assertEqual(len(record["summary"]["open_questions"]), 1)
+
+    def test_reconciliation_requires_later_evidence_and_literal_due_date(self):
+        for invalid in ("earlier_evidence", "unknown_evidence", "invented_due"):
+            with self.subTest(invalid=invalid):
+
+                def generate(data, **kwargs):
+                    result = fake_generation(data, **kwargs)
+                    if data["mode"] == "summary":
+                        result["todos"] = [
+                            {
+                                "task": "予約する",
+                                "assignee": None,
+                                "due": None,
+                                "entry_ids": [data["entries"][0]["id"]],
+                            }
+                        ]
+                    if data["mode"] == "reconcile":
+                        item_id = data["candidates"][0]["item_id"]
+                        if invalid == "invented_due":
+                            result["updated_todos"] = [
+                                {
+                                    "item_id": item_id,
+                                    "assignee": None,
+                                    "due": "26日",
+                                    "entry_ids": [data["entries"][-1]["id"]],
+                                }
+                            ]
+                        else:
+                            ref = (
+                                data["entries"][0]["id"]
+                                if invalid == "earlier_evidence"
+                                else "E999999"
+                            )
+                            result["inactive"] = [
+                                {
+                                    "item_id": item_id,
+                                    "reason": "cancelled",
+                                    "entry_ids": [ref],
+                                }
+                            ]
+                    return result
+
+                with self.assertRaisesRegex(Retryable, "record_invalid_reconciliation"):
+                    RecordBuilder(self.cfg, generate)(
+                        {"text": "予約を引き受けます。まだ準備中です。"}
+                    )
+
+        record = RecordBuilder(self.cfg, fake_generation)(
+            {"text": "予約を引き受けます。まだ準備中です。"}
+        )
+        self.assertEqual(len(record["summary"]["todos"]), 1)
+
 
 class SourceTests(unittest.TestCase):
     def test_units_preserve_all_text_and_offsets(self):
@@ -187,6 +366,18 @@ class SourceTests(unittest.TestCase):
         )
         self.assertEqual((units[0]["time_start"], units[0]["time_end"]), (10, 12))
         self.assertIsNone(units[1]["time_start"])
+
+    def test_mismatch_does_not_assign_later_time_to_repeated_earlier_text(self):
+        units = source_units(
+            {
+                "text": "はい。改訂後の内容です。はい。",
+                "segments": [
+                    {"text": "はい。元の内容です。", "start": 0, "end": 5},
+                    {"text": "はい。", "start": 100, "end": 101},
+                ],
+            }
+        )
+        self.assertTrue(all(unit["time_start"] is None for unit in units))
 
 
 class ContractTests(unittest.TestCase):

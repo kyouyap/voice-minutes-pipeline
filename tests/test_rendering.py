@@ -72,6 +72,15 @@ class RenderingTests(unittest.TestCase):
         self.assertLess(text.index("別の案です。"), text.index("元の相談に戻ります。"))
         self.assertIn("週末の続き", text)
 
+    def test_reply_to_a_closed_branch_stays_in_chronological_order(self):
+        record = record_fixture("最初の質問です。別の発言です。最初への回答です。")
+        entries = record["sections"][0]["entries"]
+        entries[2]["reply_to"] = "E000001"
+        text = "\n".join(visible_text(record_blocks(record)))
+        self.assertLess(text.index("最初の質問です。"), text.index("別の発言です。"))
+        self.assertLess(text.index("別の発言です。"), text.index("最初への回答です。"))
+        self.assertEqual(entries[2]["reply_to"], "E000001")
+
     def test_highlights_from_other_categories_and_ambiguous_terms_remain(self):
         record = record_fixture()
         record["summary"]["category"] = "雑談"
