@@ -25,13 +25,14 @@ class FakeNotion:
         )
         self.rate_limit = False
         self.fail_before_create = False
+        self.fail_before_finish = False
 
     def add(self, parent, blocks):
         created = []
         for value in blocks:
             node = copy.deepcopy(value)
             node_id = f"block-{len(self.blocks) + 1}"
-            node.update(id=node_id, archived=False)
+            node.update(id=node_id, in_trash=False)
             self.blocks[node_id] = node
             self.children.setdefault(parent, []).append(node_id)
             self.children[node_id] = []
@@ -73,7 +74,7 @@ class FakeNotion:
             result = page
         elif method == "GET" and path.endswith("/children"):
             parent = path.split("/")[1]
-            nodes = [i for i in self.children[parent] if not self.blocks[i]["archived"]]
+            nodes = [i for i in self.children[parent] if not self.blocks[i]["in_trash"]]
             start = int(query.get("start_cursor", ["0"])[0])
             self.read_cursors.append(start)
             end = min(start + 7, len(nodes))
@@ -102,8 +103,13 @@ class FakeNotion:
                 self.fail_after_append = False
                 raise TimeoutError()
         elif method == "PATCH" and path.startswith("blocks/"):
+            if self.fail_before_finish or "archived" in body:
+                self.fail_before_finish = False
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "validation_error", {}, None
+                )
             node = self.blocks[path.split("/")[1]]
-            node["archived"] = body["archived"]
+            node["in_trash"] = body["in_trash"]
             result = self.read(node["id"])
         else:
             raise AssertionError((method, path))
@@ -123,7 +129,7 @@ class FakeNotion:
         result = []
         for node_id in self.children[parent]:
             node = self.blocks[node_id]
-            if node["archived"]:
+            if node["in_trash"]:
                 continue
             result.append(
                 "".join(t["text"]["content"] for t in node[node["type"]]["rich_text"])
@@ -182,6 +188,21 @@ class PublishingTests(unittest.TestCase):
         for method, path, body in self.fake.requests:
             if method == "PATCH" and path.endswith("/children"):
                 self.fake.assert_request_limits(body)
+
+    def test_rejected_finalization_resumes_without_reappending_body(self):
+        self.fake.fail_before_finish = True
+        record = record_fixture()
+        with self.assertRaises(Permanent):
+            self.publish(record)
+        append_count = self.fake.append_count
+        page = self.publish(record, resume=True)
+        self.assertEqual(self.fake.append_count, append_count)
+        self.assertEqual(len(self.fake.pages), 1)
+        self.assertNotIn("記録を整理中", "\n".join(self.fake.text(page["id"])))
+        manifest = json.loads(
+            (self.cfg.data / "summaries/job.publish.json").read_text()
+        )
+        self.assertTrue(manifest["complete"])
 
     def test_saved_append_with_lost_response_is_not_repeated(self):
         record = record_fixture("".join(f"項目{i:03}です。" for i in range(150)))

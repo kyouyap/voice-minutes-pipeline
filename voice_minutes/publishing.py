@@ -330,7 +330,7 @@ def publish_record(client, job_id, recorded_at, record, *, resume=False):
     if any(node["id"] == manifest["status_id"] for node in roots):
         # Archiving a known block is idempotent, unlike appending another block.
         client.request(
-            "PATCH", f"blocks/{manifest['status_id']}", {"archived": True}, write=True
+            "PATCH", f"blocks/{manifest['status_id']}", {"in_trash": True}, write=True
         )
     verify(True)
     manifest["complete"] = True
