@@ -358,8 +358,10 @@ def main(argv=None):
             if args.command == "resolve-missing":
                 if row["stage"] != "publishing":
                     raise ValueError("not_an_uncertain_write")
-                if NotionClient(cfg).find(row["id"]):
+                notion = NotionClient(cfg)
+                if notion.find(row["id"]):
                     raise ValueError("page_exists_use_retry_to_reconcile")
+                notion.reset_missing(row["id"])
                 state.update(row["id"], stage="summarized")
             state.update(
                 row["id"], attempts=0, next_attempt=0, error_code=None, blocked=0

@@ -125,6 +125,27 @@ def manifest_path(cfg, job_id):
     return cfg.data / "summaries" / (job_id + ".publish.json")
 
 
+def reset_missing_root(client, job_id):
+    """Only for the CLI's explicit confirmed-missing recovery, never automatic."""
+    if client.find(job_id):
+        raise Permanent("notion_page_exists")
+    path = manifest_path(client.cfg, job_id)
+    if not path.is_file():
+        return
+    try:
+        manifest = json.loads(path.read_text())
+        if (
+            manifest["page_id"]
+            or manifest["create_state"] != "sent"
+            or any(op["state"] != "new" for op in manifest["operations"])
+        ):
+            raise ValueError("root is not an unconfirmed creation")
+    except (KeyError, TypeError, ValueError):
+        raise Permanent("notion_manifest_not_missing_root") from None
+    manifest["create_state"] = "new"
+    atomic_json(path, manifest)
+
+
 def publish_record(client, job_id, recorded_at, record, *, resume=False):
     from .integrations import page_payload
 
@@ -145,8 +166,10 @@ def publish_record(client, job_id, recorded_at, record, *, resume=False):
         if manifest.get("fingerprint") != fingerprint:
             raise Permanent("notion_manifest_changed")
         try:
+
             def frozen(op):
                 return {k: op[k] for k in ("parent", "offset", "paths", "blocks")}
+
             if manifest["version"] != 1 or [
                 frozen(op) for op in manifest["operations"]
             ] != [frozen(op) for op in planned]:

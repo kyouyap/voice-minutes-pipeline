@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 from voice_minutes.pipeline import Config, Pipeline, Retryable, Uncertain
 from voice_minutes.integrations import page_payload, validate_summary, codex_command
+from test_records import record_fixture
 
 
 def summary():
@@ -218,6 +219,72 @@ class PipelineTests(unittest.TestCase):
         self.p.tick(now=103)
         self.llm.assert_not_called()
         self.notion.create.assert_not_called()
+
+    def detailed_input(self):
+        text = "上限は3万円です。まだ決めていません。"
+        self.asr.return_value = {"text": text, "segments": []}
+        self.llm.return_value = record_fixture(text)
+        self.source()
+        self.ingest()
+
+    def test_detailed_existing_page_is_not_done_until_fully_verified(self):
+        self.detailed_input()
+        self.notion.find.return_value = {"id": "parent-only"}
+        self.notion.publish.side_effect = Uncertain("notion_append_unconfirmed")
+        self.p.tick(now=103)
+        self.assertEqual(self.p.state.rows()[0]["stage"], "publishing")
+        self.assertIsNone(self.p.state.rows()[0]["notion_id"])
+
+    def test_detailed_done_uses_fully_published_result(self):
+        self.detailed_input()
+        self.notion.publish.return_value = {
+            "id": "complete-page",
+            "url": "https://example.test/complete",
+        }
+        self.p.tick(now=103)
+        self.assertEqual(self.p.state.rows()[0]["notion_id"], "complete-page")
+        self.assertEqual(self.p.state.rows()[0]["stage"], "done")
+        self.notion.create.assert_not_called()
+
+    def test_detailed_restart_resumes_publication(self):
+        self.detailed_input()
+        self.notion.publish.side_effect = Uncertain("notion_append_unconfirmed")
+        self.p.tick(now=103)
+        self.p.state.close()
+        self.p = Pipeline(self.cfg, self.asr, self.llm, self.notion)
+        self.notion.publish.side_effect = None
+        self.notion.publish.return_value = {"id": "complete-page"}
+        self.p.tick(now=self.p.state.rows()[0]["next_attempt"] + 1)
+        self.assertEqual(self.p.state.rows()[0]["stage"], "done")
+        self.assertTrue(self.notion.publish.call_args.kwargs["resume"])
+        self.asr.assert_called_once()
+
+    def test_completed_legacy_json_is_published_without_regeneration(self):
+        self.cfg.cloud_enabled = False
+        self.source()
+        self.ingest()
+        self.p.tick(now=103)
+        job = self.p.state.rows()[0]
+        (self.cfg.data / "summaries" / (job["id"] + ".json")).write_text(
+            json.dumps(summary())
+        )
+        self.llm.side_effect = AssertionError("legacy cache must be retained")
+        self.cfg.cloud_enabled = True
+        self.p.tick(now=104)
+        self.assertEqual(self.p.state.rows()[0]["stage"], "done")
+        self.notion.create.assert_called_once()
+        self.notion.publish.assert_not_called()
+
+    def test_v2_cache_for_another_transcript_is_rejected(self):
+        self.llm.return_value = record_fixture()
+        self.source()
+        self.ingest()
+        self.p.tick(now=103)
+        row = self.p.state.rows()[0]
+        self.assertEqual(row["error_code"], "record_source_mismatch")
+        self.assertEqual(row["blocked"], 1)
+        self.notion.create.assert_not_called()
+        self.notion.publish.assert_not_called()
 
 
 class BoundaryTests(unittest.TestCase):

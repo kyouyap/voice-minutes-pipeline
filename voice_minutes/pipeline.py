@@ -377,28 +377,44 @@ class Pipeline:
                     continue
                 if cooldown and float(cooldown[0]) > now:
                     continue
-                # Queries must succeed before deciding a create is absent.
-                found = self.notion.find(job_id)
-                if found:
-                    self.state.update(
-                        job_id,
-                        stage="done",
-                        notion_id=found["id"],
-                        notion_url=found.get("url"),
-                        error_code=None,
-                        attempts=0,
-                    )
-                    continue
-                if stage == "publishing":
-                    raise Uncertain("notion_write_unconfirmed", delay=300)
                 result = json.loads(summary.read_text())
                 validate_summary(result)
+                detailed = result.get("version") == 2
+                resume = stage == "publishing"
+                if detailed:
+                    original = json.loads(transcript.read_text())["text"]
+                    if (
+                        result["provenance"]["source_hash"]
+                        != hashlib.sha256(original.encode()).hexdigest()
+                    ):
+                        raise Permanent("record_source_mismatch")
+                else:
+                    # Legacy creation needs only its original page reconciliation.
+                    found = self.notion.find(job_id)
+                    if found:
+                        self.state.update(
+                            job_id,
+                            stage="done",
+                            notion_id=found["id"],
+                            notion_url=found.get("url"),
+                            error_code=None,
+                            attempts=0,
+                        )
+                        continue
+                    if resume:
+                        raise Uncertain("notion_write_unconfirmed", delay=300)
                 self.state.update(
                     job_id, stage="publishing"
                 )  # durable intent BEFORE remote write
                 stage = "publishing"
                 try:
-                    page = self.notion.create(job_id, row["recorded_at"], result)
+                    page = (
+                        self.notion.publish(
+                            job_id, row["recorded_at"], result, resume=resume
+                        )
+                        if detailed
+                        else self.notion.create(job_id, row["recorded_at"], result)
+                    )
                 except Retryable as e:
                     if not isinstance(e, Uncertain):
                         stage = "summarized"

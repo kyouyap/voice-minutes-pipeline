@@ -18,6 +18,7 @@ from voice_minutes.integrations import (
 )
 from voice_minutes.pipeline import Config, Permanent, Retryable, Uncertain
 from test_pipeline import summary
+from test_records import fake_generation
 
 
 class IntegrationTests(unittest.TestCase):
@@ -106,24 +107,37 @@ class IntegrationTests(unittest.TestCase):
         asr(audio)
         run.assert_not_called()
 
-    def test_long_transcript_is_mapped_then_merged(self):
+    def test_long_transcript_keeps_details_and_reuses_new_checkpoints(self):
         llm = CodexSummarizer(self.cfg)
-        llm.generate = Mock(return_value=summary())
+        llm.generate = Mock(side_effect=fake_generation)
         result = llm({"text": "あ" * 47000})
-        self.assertEqual(result, summary())
-        self.assertEqual(llm.generate.call_count, 4)
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(
+            "".join(e["text"] for s in result["sections"] for e in s["entries"]),
+            "あ" * 47000,
+        )
         llm.generate.reset_mock()
-        llm({"text": "あ" * 47000})
-        self.assertEqual(llm.generate.call_count, 1)
+        self.assertEqual(llm({"text": "あ" * 47000}), result)
+        llm.generate.assert_not_called()
 
-    def test_long_summary_can_shrink_before_groups_merge(self):
-        large = summary()
-        large["topics"] = ["あ" * 1500] * 10
-        large["decisions"] = ["い" * 1500] * 10
+    def test_overview_reduction_does_not_reduce_detailed_entries(self):
+        modes = []
+
+        def generate(data, **kwargs):
+            modes.append(data["mode"])
+            return fake_generation(data, **kwargs)
+
         llm = CodexSummarizer(self.cfg)
-        llm.generate = Mock(side_effect=[large, large, summary(), summary(), summary()])
-        self.assertEqual(llm({"text": "あ" * 25000}), summary())
-        self.assertEqual(llm.generate.call_count, 5)
+        llm.generate = generate
+        text = "まだ未決です。" * 3000
+        result = llm({"text": text})
+        self.assertIn("overview", modes)
+        self.assertEqual(
+            len([e for s in result["sections"] for e in s["entries"]]), 3000
+        )
+        self.assertEqual(
+            "".join(e["text"] for s in result["sections"] for e in s["entries"]), text
+        )
 
     @patch("voice_minutes.integrations.run_private")
     def test_codex_input_is_stdin_and_cannot_inherit_api_key(self, run):
@@ -141,7 +155,7 @@ class IntegrationTests(unittest.TestCase):
 
         run.side_effect = fake
         with patch.dict("os.environ", {"OPENAI_API_KEY": "fake-secret"}):
-            CodexSummarizer(self.cfg)({"text": malicious})
+            CodexSummarizer(self.cfg).generate({"transcript": malicious})
 
     @patch("voice_minutes.integrations.subprocess.Popen")
     def test_child_error_does_not_expose_raw_stderr(self, run):

@@ -24,6 +24,7 @@ class FakeNotion:
             False
         )
         self.rate_limit = False
+        self.fail_before_create = False
 
     def add(self, parent, blocks):
         created = []
@@ -53,6 +54,9 @@ class FakeNotion:
             job_id = body["filter"]["rich_text"]["equals"]
             result = {"results": [p for p in self.pages if p["job_id"] == job_id]}
         elif method == "POST" and path == "pages":
+            if self.fail_before_create:
+                self.fail_before_create = False
+                raise TimeoutError()
             page = {
                 "id": f"page-{len(self.pages) + 1}",
                 "url": "https://example.test/page",
@@ -263,6 +267,20 @@ class PublishingTests(unittest.TestCase):
         with self.assertRaises(Permanent):
             self.publish(record)
         self.assertEqual(len(self.fake.pages), 1)
+
+    def test_manual_missing_confirmation_resets_only_an_absent_root(self):
+        self.fake.fail_before_create = True
+        record = record_fixture()
+        with self.assertRaises(Uncertain):
+            self.publish(record)
+        with self.assertRaises(Uncertain):
+            self.publish(record, resume=True)
+        self.assertEqual(len(self.fake.pages), 0)
+        self.client.reset_missing("job")
+        self.publish(record, resume=True)
+        self.assertEqual(len(self.fake.pages), 1)
+        with self.assertRaises(Permanent):
+            self.client.reset_missing("job")
 
 
 if __name__ == "__main__":
