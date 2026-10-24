@@ -10,6 +10,8 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from .pipeline import Retryable
+from .pipeline import atomic_json
+from .prompts import DETAIL_PROMPT, SUMMARY_PROMPT
 
 PART_SCHEMA = Path(__file__).with_name("record-part.schema.json")
 SUMMARY_SCHEMA = Path(__file__).with_name("record-summary.schema.json")
@@ -30,42 +32,87 @@ def source_units(transcript):
     for segment in transcript.get("segments", []):
         segment_text = segment.get("text", "").strip()
         start, end = segment.get("start"), segment.get("end")
-        if not segment_text or not all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-            for v in (start, end)
-        ) or start < 0 or end < start:
+        if (
+            not segment_text
+            or not all(
+                isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(v)
+                for v in (start, end)
+            )
+            or start < 0
+            or end < start
+        ):
             continue
         position = text.find(segment_text, cursor)
         if position >= 0:
             spans.append((position, position + len(segment_text), start, end))
             cursor = position + len(segment_text)
     units = []
-    for match in re.finditer(r"[^。！？!?\n]*(?:[。！？!?]+[ \t\r]*(?:\n[ \t\r]*)?|\n+|$)", text):
+    for match in re.finditer(
+        r"[^。！？!?\n]*(?:[。！？!?]+[ \t\r]*(?:\n[ \t\r]*)?|\n+|$)", text
+    ):
         for begin in range(match.start(), match.end(), 800):
             end = min(begin + 800, match.end())
             raw = text[begin:end]
             first = begin + len(raw) - len(raw.lstrip())
             last = end - len(raw) + len(raw.rstrip())
-            timing = next((s[2:] for s in spans if s[0] <= first < last <= s[1]), (None, None))
-            units.append({"id": f"S{len(units) + 1:06}", "text": raw,
-                          "start": begin, "end": end,
-                          "time_start": timing[0], "time_end": timing[1]})
+            timing = next(
+                (s[2:] for s in spans if s[0] <= first < last <= s[1]), (None, None)
+            )
+            units.append(
+                {
+                    "id": f"S{len(units) + 1:06}",
+                    "text": raw,
+                    "start": begin,
+                    "end": end,
+                    "time_start": timing[0],
+                    "time_end": timing[1],
+                }
+            )
     return units
 
 
 def explicit_speakers(units):
     text = "".join(u["text"] for u in units)
-    return set(re.findall(r"(?m)^\s*([A-Za-zぁ-んァ-ヶ一-龥々ー][A-Za-zぁ-んァ-ヶ一-龥々ー \t]{0,39})[：:]", text))
+    return set(
+        re.findall(
+            r"(?m)^\s*([A-Za-zぁ-んァ-ヶ一-龥々ー][A-Za-zぁ-んァ-ヶ一-龥々ー \t]{0,39})[：:]",
+            text,
+        )
+    )
 
 
 def _skippable(text, reason):
     text = re.sub(r"^[^：:\n]{1,40}[：:]", "", text.strip())
     plain = re.sub(r"[\s。、，,.！？!?ー〜~…]+", "", text)
     if reason == "filler":
-        return plain in {"", "え", "あ", "えっと", "ええ", "あの", "その", "はい", "うん", "そうですね"}
+        return plain in {
+            "",
+            "え",
+            "あ",
+            "えっと",
+            "ええ",
+            "あの",
+            "その",
+            "はい",
+            "うん",
+            "そうですね",
+        }
     if reason == "greeting":
-        return plain in {"こんにちは", "こんばんは", "おはよう", "おはようございます", "お疲れ様です", "お疲れさまです", "ありがとうございました", "失礼します"}
-    return bool(re.fullmatch(r"[［\[(（](?:無音|拍手|音楽|通知音|笑い|ノイズ)[］\])）]", text))
+        return plain in {
+            "こんにちは",
+            "こんばんは",
+            "おはよう",
+            "おはようございます",
+            "お疲れ様です",
+            "お疲れさまです",
+            "ありがとうございました",
+            "失礼します",
+        }
+    return bool(
+        re.fullmatch(r"[［\[(（](?:無音|拍手|音楽|通知音|笑い|ノイズ)[］\])）]", text)
+    )
 
 
 def validate_part(part, units):
@@ -99,7 +146,9 @@ def validate_part(part, units):
             if not excluded["source_ids"]:
                 raise ValueError("empty exclusion")
             for source_id in excluded["source_ids"]:
-                if source_id not in by_id or not _skippable(by_id[source_id]["text"], excluded["reason"]):
+                if source_id not in by_id or not _skippable(
+                    by_id[source_id]["text"], excluded["reason"]
+                ):
                     raise ValueError("substantive exclusion")
                 used.append(source_id)
         if len(used) != len(set(used)) or set(used) != set(by_id):
@@ -112,16 +161,27 @@ def validate_part(part, units):
 
 def validate_record(record):
     try:
-        if set(record) != {"version", "sources", "sections", "excluded", "summary", "provenance"} or record["version"] != 2:
+        if (
+            set(record)
+            != {"version", "sources", "sections", "excluded", "summary", "provenance"}
+            or record["version"] != 2
+        ):
             raise ValueError("version")
         units = record["sources"]
         text = "".join(u["text"] for u in units)
         cursor = 0
         for i, unit in enumerate(units, 1):
-            if unit["id"] != f"S{i:06}" or unit["start"] != cursor or unit["end"] != cursor + len(unit["text"]):
+            if (
+                unit["id"] != f"S{i:06}"
+                or unit["start"] != cursor
+                or unit["end"] != cursor + len(unit["text"])
+            ):
                 raise ValueError("source positions")
             cursor = unit["end"]
-        if record["provenance"]["source_hash"] != hashlib.sha256(text.encode()).hexdigest():
+        if (
+            record["provenance"]["source_hash"]
+            != hashlib.sha256(text.encode()).hexdigest()
+        ):
             raise ValueError("source hash")
         entries = [e for s in record["sections"] for e in s["entries"]]
         ids = [e["id"] for e in entries]
@@ -133,21 +193,277 @@ def validate_record(record):
             clean = []
             for entry in section["entries"]:
                 parent = entry["reply_to"]
-                clean.append({k: v for k, v in entry.items() if k != "id"} | {
-                    "reply_to": by_id[parent]["source_ids"][0] if parent else None})
+                clean.append(
+                    {k: v for k, v in entry.items() if k != "id"}
+                    | {"reply_to": by_id[parent]["source_ids"][0] if parent else None}
+                )
             part_sections.append(section | {"entries": clean})
-        validate_part({"sections": part_sections, "excluded": record["excluded"]}, units)
+        validate_part(
+            {"sections": part_sections, "excluded": record["excluded"]}, units
+        )
         summary = record["summary"]
         schema_validator(SUMMARY_SCHEMA).validate(summary)
         references = [summary["overview_refs"]]
-        for key in ("highlights", "decisions", "todos", "open_questions", "uncertainties"):
+        for key in (
+            "highlights",
+            "decisions",
+            "todos",
+            "open_questions",
+            "uncertainties",
+        ):
             references.extend(item["entry_ids"] for item in summary[key])
         for refs in references:
             if (entries and not refs) or any(ref not in by_id for ref in refs):
                 raise ValueError("summary reference")
-        if any(name not in explicit_speakers(units) for name in summary["participants"]):
+        if any(
+            name not in explicit_speakers(units) for name in summary["participants"]
+        ):
             raise ValueError("participants")
+        for todo in summary["todos"]:
+            evidence = " ".join(
+                by_id[i]["text"] + " " + (by_id[i]["speaker"] or "")
+                for i in todo["entry_ids"]
+            )
+            if any(
+                todo[key] is not None and todo[key] not in evidence
+                for key in ("assignee", "due")
+            ):
+                raise ValueError("task attribution")
     except Exception as error:
         if isinstance(error, Retryable):
             raise
         raise Retryable("record_invalid_contract") from None
+
+
+def _batches(items, limit, measure):
+    group, size = [], 0
+    for item in items:
+        length = measure(item)
+        if group and size + length > limit:
+            yield group
+            group, size = [], 0
+        group.append(item)
+        size += length
+    if group:
+        yield group
+
+
+class RecordBuilder:
+    """Checkpoint each bounded generation; concatenate details without reduction."""
+
+    def __init__(self, cfg, generate):
+        self.cfg, self.generate = cfg, generate
+        version = (
+            DETAIL_PROMPT
+            + SUMMARY_PROMPT
+            + "units800/detail6000/summary6000/context2-v2"
+            + cfg.codex_model
+        ).encode()
+        version += PART_SCHEMA.read_bytes() + SUMMARY_SCHEMA.read_bytes()
+        self.version = hashlib.sha256(version).hexdigest()
+
+    def _cached(self, folder, data, prompt, schema, validate):
+        key = hashlib.sha256(
+            json.dumps(data, ensure_ascii=False, sort_keys=True).encode()
+        ).hexdigest()
+        path = folder / (key + ".json")
+        if path.is_file():
+            try:
+                value = json.loads(path.read_text())
+                validate(value)
+                return value
+            except (ValueError, Retryable):
+                pass
+        value = self.generate(data, prompt=prompt, schema=schema)
+        validate(value)
+        atomic_json(path, value)
+        return value
+
+    def _detail(self, folder, units, context, speakers):
+        data = {
+            "mode": "detail",
+            "units": units,
+            "context": context,
+            "allowed_speakers": sorted(speakers),
+        }
+        try:
+            value = self._cached(
+                folder,
+                data,
+                DETAIL_PROMPT,
+                PART_SCHEMA,
+                lambda v: validate_part(v, units),
+            )
+            return [value]
+        except Retryable as error:
+            if len(units) < 2 or error.code not in {
+                "record_invalid_part",
+                "codex_invalid_schema",
+            }:
+                raise
+            middle = len(units) // 2
+            return self._detail(
+                folder, units[:middle], context, speakers
+            ) + self._detail(
+                folder, units[middle:], (context + units[:middle])[-2:], speakers
+            )
+
+    def _metadata(self, folder, data, available, speakers):
+        def validate(value):
+            try:
+                schema_validator(SUMMARY_SCHEMA).validate(value)
+                refs = [value["overview_refs"]]
+                for key in (
+                    "highlights",
+                    "decisions",
+                    "todos",
+                    "open_questions",
+                    "uncertainties",
+                ):
+                    refs.extend(item["entry_ids"] for item in value[key])
+                if any(
+                    not group or any(ref not in available for ref in group)
+                    for group in refs
+                ):
+                    raise ValueError("summary reference")
+                if any(name not in speakers for name in value["participants"]):
+                    raise ValueError("participants")
+            except Exception:
+                raise Retryable("record_invalid_summary") from None
+
+        return self._cached(folder, data, SUMMARY_PROMPT, SUMMARY_SCHEMA, validate)
+
+    def _summary(self, folder, sections, speakers):
+        entries = [
+            entry | {"topic": s["topic"], "category": s["category"]}
+            for s in sections
+            for entry in s["entries"]
+        ]
+        if not entries:
+            return {
+                "title": "会話記録",
+                "overview": "挨拶や相槌のみで、実質的な会話は確認できませんでした。",
+                "overview_refs": [],
+                "category": "雑談",
+                "participants": [],
+                "highlights": [],
+                "decisions": [],
+                "todos": [],
+                "open_questions": [],
+                "uncertainties": [],
+            }
+        summaries, previous = [], []
+        for group in _batches(entries, 6000, lambda e: len(e["text"]) + 100):
+            data = {
+                "mode": "summary",
+                "entries": group,
+                "context": previous[-2:],
+                "allowed_speakers": sorted(speakers),
+            }
+            available = {e["id"] for e in group + previous[-2:]}
+            summary = self._metadata(folder, data, available, speakers)
+            owned = {e["id"] for e in group}
+            for key in (
+                "highlights",
+                "decisions",
+                "todos",
+                "open_questions",
+                "uncertainties",
+            ):
+                if any(
+                    not owned.intersection(item["entry_ids"]) for item in summary[key]
+                ):
+                    raise Retryable("record_invalid_summary")
+            summaries.append(summary)
+            previous.extend(group)
+        result = dict(summaries[0])
+        for key in (
+            "highlights",
+            "decisions",
+            "todos",
+            "open_questions",
+            "uncertainties",
+            "participants",
+        ):
+            combined, seen = [], set()
+            for summary in summaries:
+                for item in summary[key]:
+                    fingerprint = json.dumps(item, ensure_ascii=False, sort_keys=True)
+                    if fingerprint not in seen:
+                        seen.add(fingerprint)
+                        combined.append(item)
+            result[key] = combined
+        overviews = [
+            {k: s[k] for k in ("title", "overview", "category", "overview_refs")}
+            for s in summaries
+        ]
+        for overview in overviews:
+            overview["overview_refs"] = overview["overview_refs"][:80]
+        for depth in range(8):
+            if len(overviews) == 1:
+                result.update(overviews[0])
+                return result
+            reduced = []
+            for group in _batches(
+                overviews, 10000, lambda s: len(json.dumps(s, ensure_ascii=False))
+            ):
+                available = {ref for s in group for ref in s["overview_refs"]}
+                value = self._metadata(
+                    folder,
+                    {
+                        "mode": "overview",
+                        "summaries": group,
+                        "allowed_speakers": sorted(speakers),
+                    },
+                    available,
+                    speakers,
+                )
+                reduced.append(
+                    {
+                        k: value[k]
+                        for k in ("title", "overview", "category", "overview_refs")
+                    }
+                )
+            overviews = reduced
+        raise Retryable("record_overview_too_large")
+
+    def __call__(self, transcript):
+        units = source_units(transcript)
+        if not transcript["text"].strip() or not units:
+            raise Retryable("record_empty_transcript")
+        source_hash = hashlib.sha256(transcript["text"].encode()).hexdigest()
+        key = hashlib.sha256((source_hash + self.version).encode()).hexdigest()
+        folder = self.cfg.data / "summaries" / (key + ".records-v2.parts")
+        speakers = explicit_speakers(units)
+        sections, excluded, preceding, by_source = [], [], [], {}
+        count = 0
+        for group in _batches(units, 6000, lambda u: len(u["text"]) + 50):
+            for part in self._detail(folder, group, preceding[-2:], speakers):
+                for section in part["sections"]:
+                    entries = []
+                    for entry in section["entries"]:
+                        count += 1
+                        entry_id = f"E{count:06}"
+                        parent = (
+                            by_source[entry["reply_to"]] if entry["reply_to"] else None
+                        )
+                        entries.append(entry | {"id": entry_id, "reply_to": parent})
+                        for source_id in entry["source_ids"]:
+                            by_source[source_id] = entry_id
+                    if entries:
+                        sections.append(section | {"entries": entries})
+                excluded.extend(part["excluded"])
+            preceding.extend(group)
+        record = {
+            "version": 2,
+            "sources": units,
+            "sections": sections,
+            "excluded": excluded,
+            "summary": self._summary(folder, sections, speakers),
+            "provenance": {
+                "source_hash": source_hash,
+                "generator_version": self.version,
+            },
+        }
+        validate_record(record)
+        return record

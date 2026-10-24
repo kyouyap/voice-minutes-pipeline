@@ -13,7 +13,7 @@ dependencies = ["jsonschema==4.26.0"]
 vmp = "voice_minutes.cli:entry"
 
 [tool.setuptools.package-data]
-voice_minutes = ["summary.schema.json"]
+voice_minutes = ["*.schema.json"]
 
 [tool.setuptools.packages.find]
 include = ["voice_minutes*"]

@@ -267,7 +267,8 @@ class CodexSummarizer:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def generate(self, data):
+    def generate(self, data, *, prompt=None, schema=None):
+        schema = schema or SCHEMA
         root = self.cfg.data / "codex"
         auth = root / "auth.json"
         if auth.is_file():
@@ -290,18 +291,23 @@ class CodexSummarizer:
             output = Path(temp) / "summary.json"
             run_private(
                 codex_command(
-                    self.cfg.codex_bin, SCHEMA, output, work, self.cfg.codex_model
+                    self.cfg.codex_bin, schema, output, work, self.cfg.codex_model
                 ),
                 timeout=900,
                 env=env,
-                input=PROMPT + json.dumps(data, ensure_ascii=False),
+                input=(prompt or PROMPT) + json.dumps(data, ensure_ascii=False),
             )
             try:
                 value = json.loads(output.read_text())
-                validate_summary(value)
+                Draft202012Validator(json.loads(Path(schema).read_text())).validate(value)
                 return value
             except Exception:
                 raise Retryable("codex_invalid_schema") from None
+
+    def detailed(self, transcript):
+        from .records import RecordBuilder
+
+        return RecordBuilder(self.cfg, self.generate)(transcript)
 
     def __call__(self, transcript):
         text = transcript["text"]
