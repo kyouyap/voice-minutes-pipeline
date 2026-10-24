@@ -14,9 +14,9 @@
 |---|---|
 | queued | ハッシュ検証済み、ローカル音声確保済み |
 | transcribed | ASR完了。クラウド無効ならここで待機 |
-| summarized | Codex要約完了、Notion待ち |
-| publishing | 書き込みを開始済み。成功応答が不明なら検索だけを継続 |
-| done | NotionのページID・URL確定 |
+| summarized | 会話記録の生成完了、Notion待ち。旧形式は要約完了 |
+| publishing | ページ作成・詳細の分割保存・読み返し中。成否不明の書き込みは照合を継続 |
+| done | 新形式は全内容の読み返しまで完了。旧形式はページID・URL確定 |
 | local_done | private指定。文字起こしのみ保存 |
 
 `attempts`、`error_code`、`blocked`も確認できます。最大12回失敗すると、その録音を停止して他の録音を処理します。`publishing`は二重作成せず照合を継続します。
@@ -60,6 +60,11 @@
 | minutes_invalid_json | Minutesのバージョンと `transcribe --json --language ja` の契約を確認 |
 | invalid_audio / empty_transcript | 原音が再生可能か、途中保存や無音かを確認 |
 | codex_invalid_schema | 利用モデルとCLIを確認。再試行後も続く場合、原音と出力JSONをローカルで確認 |
+| record_invalid_part / record_invalid_summary / record_invalid_contract | 詳細の欠落・重複・参照不正・推測された名前や期限などを受理しなかった。原文と版付きチェックポイントを保持して再試行する |
+| record_source_mismatch | 新形式の記録が対象の文字起こしと一致しない。別の録音のJSONを流用せず、原文とキャッシュを確認する |
+| notion_append_unconfirmed | 詳細追記の成否不明。未確認の追記を再送せず、Notionの内容とマニフェストの照合を継続する |
+| notion_content_mismatch / notion_manifest_changed / notion_manifest_invalid | 投稿先の内容や凍結した投稿計画が変わっている。自動上書き・削除・二重追記はしない。ローカルのマニフェストとNotionページを確認する |
+| notion_manifest_missing | 新形式の保存途中なのにマニフェストがない。既存ページを自動で引き継がず、バックアップを確認する |
 | codex_chatgpt_login_required | 専用認証がAPIキー方式になっているため停止。下記手順でChatGPT認証へ変更 |
 | notion_http_401 | set-tokenで接続トークンを更新 |
 | notion_http_403 / 404 | 会話ログへの接続許可、Data Source ID、Notionのブロック上限等を確認 |
@@ -79,14 +84,20 @@ CODEX_HOME="$HOME/Library/Application Support/voice-minutes-pipeline/codex" code
 
 トークンや認証JSON、実会話の全文をチャットやIssueへ貼り付けないでください。
 
-## Notion作成の成否が不明な場合
+## Notion保存の成否が不明な場合
+
+新形式は `summaries/<処理ID>.publish.json` に、保存予定の内容、送信単位、確認済みのブロックと進捗を保持します。このファイルを削除して最初から投稿し直すことはしないでください。正常な再開は既存の `retry` とサービス再起動で行います。
+
+ページが見つかっても詳細が保存途中なら `publishing` のままです。確認できた部分を重ねて送らず、未送信の続きを保存します。送信を開始した部分が見つからない場合も未保存と即断せず、確認待ちになります。Notionを手動編集して内容が一致しなくなった場合は、自動で修復しません。
+
+作成中のページには「記録を整理中」と表示します。全内容の読み返しが終わるとその表示を外します。本文には発言ID・原文ID・録音位置を出しません。内部の原文対応は、同じ処理IDのローカルJSONに保持します。
 
 作成開始前にSQLiteへ `publishing` を保存します。その直後のクラッシュ、タイムアウト、5xxは、Notion側で成功している可能性があります。
-以後、処理IDでページを検索し、見つかればdoneになります。見つからない間は新規作成しません。
+以後、処理IDでページを検索します。旧形式は見つかればdone、新形式はさらに内容を照合します。見つからない間は新規作成しません。
 
 Notionには処理IDへの一意制約や、この実装で検証済みの作成用冪等キーがありません。したがって**絶対に二重投稿しないことと、すべての成否不明状態から無人で再作成することを同時には保証しません**。書き込み直前にクラッシュしただけの場合も確認待ちに残り得ます。
 
-十分な時間を置いてNotion上で処理IDのページがないことを確認し、本当に未作成なら次を実行します。コマンド側でも再検索しますが、遅れて反映される書き込みとの競合リスクは残ります。
+十分な時間を置いてNotion上で処理IDのページがないことを確認し、本当に親ページが未作成なら次を実行します。新形式でも、親ページが存在せず詳細追記を開始していない場合だけ作成を再許可します。既存ページへの成否不明の追記には使用できません。コマンド側でも再検索しますが、遅れて反映される書き込みとの競合リスクは残ります。
 
 ```sh
 ./scripts/vmp service stop

@@ -7,14 +7,22 @@
 現在の録音端末はJust Press Recordです。Macの実保存先へ切り替え済み、ready.json不要の取り込みを実装（全50テスト成功）。2026-10-24に約2時間の実録音をローカルASR・Codex要約・Notion保存まで処理し、Notion上も1件と確認しました。最初の短いJPRテスト1件は認証失敗時の再試行待ちが残っています。新規導入・移行時は通常ターミナルの`./scripts/vmp use-jpr`を使用します。
 確認済み／未確認の区別は [検証記録](docs/verification.md) に記載しています。
 
+## 会話記録の形式
+
+新しく整理する録音は、カテゴリ別のまとめと、話題ごとの詳しい会話記録を作ります。打ち合わせ・家族・アイデア・雑談のすべてで、質問、応答、理由、反論、具体例、留保、未決の状態を残します。長文の詳細を再要約して削ることはしません。
+
+本文は人が読み返すためのものです。時刻・ID・根拠番号は表示せず、内部の原文対応表に保持します。話者名が分からなければ「話者不明」とし、提案や希望から決定・ToDoを作りません。[出力例](docs/superpowers/specs/2026-10-24-detailed-conversation-records-output-examples.md) と [設計](docs/superpowers/specs/2026-10-24-detailed-conversation-records-design.md) を参照してください。
+
+過去の保存済みページや旧形式で投稿待ちの記録を自動で作り直すことはありません。旧形式の完成JSONがある録音は、その内容で処理を続けます。
+
 ## 動作
 
 1. iPhoneの「会話を記録」ショートカットを開始し、会話終了時に停止。
 2. 音声とSHA256付き完了マーカーをiCloud Driveへ自動保存。
 3. Macがダウンロード完了をハッシュで検証し、変更されないローカル音声を確保。
 4. Minutesの `transcribe --json --language ja` がWhisper mediumで文字起こし。
-5. 既存ChatGPT認証のCodexが、ツールを使わずJSON Schemaに沿って要約。
-6. Notionの「会話ログ」に、タイトル・日時・カテゴリ・参加者・ToDo・処理IDと要約本文を追加。
+5. 既存ChatGPT認証のCodexが、ツールを使わずJSON Schemaに沿って詳細な会話とまとめを作成。
+6. Notionの「会話ログ」に、録音日・カテゴリ・確認できる参加者と、まとめ・詳細記録を分割保存。全内容の読み返しが済んでから処理完了にする。
 
 Macがスリープ／オフライン中は待機し、起動・復帰後に処理します。ログイン前や電源OFF中には処理できません。iCloud同期は即時性を保証しません。
 
@@ -41,7 +49,7 @@ Minutes内蔵要約は無効です。公式watcherと独自ワーカーは併用
 | 上記の `local-only/` | クラウド要約・Notion投稿を禁止する録音の受信 |
 | `~/Library/Application Support/voice-minutes-pipeline/audio/` | 内容ハッシュ名の原音。クラウド同期ファイルを変更せず処理 |
 | 同 `transcripts/` | 文字起こしJSON・時刻付きセグメント。長音声の部分チェックポイント |
-| 同 `summaries/` | 完成要約JSON・長文用の部分要約 |
+| 同 `summaries/` | 新形式の詳細記録JSON・版付きの生成チェックポイント・投稿マニフェスト。旧形式の要約JSONも保持 |
 | 同 `state.sqlite3` | 処理段階、再試行、投稿先URL、取り込み履歴 |
 | 同 `config.toml`・`minutes-config.toml` | 移行可能なローカル設定。既存Minutes設定とは独立 |
 | 同 `minutes/models/` | Minutesモデル。移行時に再ダウンロード可能 |
@@ -58,7 +66,7 @@ Minutesの `transcribe` は会議Markdownを別途作らないため、全文の
 ## プライバシー
 
 - 音声認識APIには音声を送信しません。iCloudを使うので原音はAppleのクラウドには保存されます。
-- 通常録音の**文字起こし全文をCodexに送り**、完成した要約だけをNotionへ送ります。
+- 通常録音の**文字起こし全文をCodexへ分割して送り**、完成したまとめと整文した詳細記録をNotionへ送ります。生の文字起こし全文・音声・内部の原文参照を別途Notionへ投稿しません。
 - 「ローカル記録」ショートカットは最初から `local-only/` に保存します。ASRまでで止まり、CodexにもNotionにも送りません。同じハッシュの通常コピーがあっても公開へ自動昇格しません。
 - 後からprivateへ移しても、送信済み内容を取り消せません。クラウドへ送りたくない会話は録音開始時に専用ショートカットを選びます。
 - `cloud_enabled` は初期状態でfalseです。ChatGPTの学習オプトアウトを確認してから有効化します。
@@ -87,5 +95,11 @@ uv run --locked python scripts/build_shortcuts.py --sign
 ```
 
 テストのASR・Codex・Notionは明示した代替実装を使います。実サービスの認識精度やiPhone動作の証明ではありません。
+
+実際のCodexで、架空の4カテゴリと混在会話を評価する場合は次を実行します。結果はローカルの `.runtime/evaluations/` へ保存し、Notionへは投稿しません。
+
+```sh
+./.venv/bin/python scripts/evaluate_records.py
+```
 
 設計と代替案は [docs/design.md](docs/design.md)、一次資料とモデル比較は [docs/research.md](docs/research.md) を参照。
