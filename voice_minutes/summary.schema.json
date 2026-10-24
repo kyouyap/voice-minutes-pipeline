@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "overview",
+    "category",
+    "participants",
+    "topics",
+    "decisions",
+    "open_questions",
+    "ideas",
+    "uncertainties",
+    "todos"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "overview": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 3000
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "打ち合わせ",
+        "家族",
+        "アイデア",
+        "雑談"
+      ]
+    },
+    "participants": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    },
+    "topics": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 1500,
+        "minLength": 1
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 1500,
+        "minLength": 1
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 1500,
+        "minLength": 1
+      }
+    },
+    "ideas": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 1500,
+        "minLength": 1
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 1500,
+        "minLength": 1
+      }
+    },
+    "todos": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "assignee",
+          "due"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "maxLength": 1500,
+            "minLength": 1
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
