@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -29,6 +30,11 @@ def cancel_active_child():
 
 
 def validate_summary(value):
+    if value.get("version") == 2:
+        from .records import validate_record
+
+        validate_record(value)
+        return
     Draft202012Validator(json.loads(SCHEMA.read_text())).validate(value)
 
 
@@ -299,7 +305,9 @@ class CodexSummarizer:
             )
             try:
                 value = json.loads(output.read_text())
-                Draft202012Validator(json.loads(Path(schema).read_text())).validate(value)
+                Draft202012Validator(json.loads(Path(schema).read_text())).validate(
+                    value
+                )
                 return value
             except Exception:
                 raise Retryable("codex_invalid_schema") from None
@@ -369,6 +377,14 @@ def rich(text):
 
 def page_payload(data_source_id, job_id, recorded_at, s):
     validate_summary(s)
+    detailed = s.get("version") == 2
+    if detailed:
+        s = s["summary"]
+        recorded_at = (
+            datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
+            .date()
+            .isoformat()
+        )
 
     def block(kind, text, **more):
         return {
@@ -377,6 +393,21 @@ def page_payload(data_source_id, job_id, recorded_at, s):
             kind: {"rich_text": rich(text), **more},
         }
 
+    payload = {
+        "parent": {"type": "data_source_id", "data_source_id": data_source_id},
+        "properties": {
+            "タイトル": {"title": rich(s["title"])},
+            "録音日時": {"date": {"start": recorded_at}},
+            "カテゴリ": {"multi_select": [{"name": s["category"]}]},
+            "参加者": {
+                "multi_select": [{"name": v} for v in dict.fromkeys(s["participants"])]
+            },
+            "ToDo有無": {"checkbox": bool(s["todos"])},
+            "処理ID": {"rich_text": rich(job_id)},
+        },
+    }
+    if detailed:
+        return payload | {"children": [block("paragraph", "記録を整理中")]}
     children = [block("heading_2", "概要"), block("paragraph", s["overview"])]
     sections = [
         ("重要な論点", "topics"),
@@ -406,20 +437,7 @@ def page_payload(data_source_id, job_id, recorded_at, s):
             "AIによる整理です。聞き取りと要約の誤りは原音で確認してください。",
         )
     )
-    return {
-        "parent": {"type": "data_source_id", "data_source_id": data_source_id},
-        "properties": {
-            "タイトル": {"title": rich(s["title"])},
-            "録音日時": {"date": {"start": recorded_at}},
-            "カテゴリ": {"multi_select": [{"name": s["category"]}]},
-            "参加者": {
-                "multi_select": [{"name": v} for v in dict.fromkeys(s["participants"])]
-            },
-            "ToDo有無": {"checkbox": bool(s["todos"])},
-            "処理ID": {"rich_text": rich(job_id)},
-        },
-        "children": children,
-    }
+    return payload | {"children": children}
 
 
 class NotionClient:
