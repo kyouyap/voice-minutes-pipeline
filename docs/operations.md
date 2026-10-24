@@ -51,6 +51,12 @@
 
 次回ログイン時はlaunchdが自動起動します。OS再起動後はユーザーログインが必要です。スリープ中・電源断中の即時処理はできません。
 
+## 文字起こしモデル
+
+このMacではWhisper large-v3を選択しています。モデルの指定はApplication Support配下の `voice-minutes-pipeline/minutes-config.toml` の `[transcription].model`、重みの保存先は同じ節の `model_path` です。`healthcheck` の `speech_model_installed` は、選択中のモデルを確認します。
+
+設定を変えても、完成済みの文字起こしやNotionページは自動では変わりません。再作成する場合は元音声から別領域で認識し直し、以前のASR部分キャッシュを混ぜず、新しい記録を検証してから既存ページへ反映します。2026-10-24の2件については [検証記録](verification.md) を参照してください。
+
 ## エラー別の対応
 
 | error_codeなど | 対応 |
