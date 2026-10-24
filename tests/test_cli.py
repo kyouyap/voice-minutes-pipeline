@@ -4,10 +4,45 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import subprocess
 from unittest.mock import patch
 
-from voice_minutes.cli import main
-from voice_minutes.pipeline import State
+from voice_minutes.cli import check, main
+from voice_minutes.pipeline import Config, State
+
+
+class HealthcheckTests(unittest.TestCase):
+    def test_selected_large_model_is_checked_without_requiring_medium(self):
+        for installed in (True, False):
+            with (
+                self.subTest(installed=installed),
+                tempfile.TemporaryDirectory() as temp,
+            ):
+                root = Path(temp)
+                models = root / "models"
+                models.mkdir()
+                (root / "minutes-config.toml").write_text(
+                    '[transcription]\nmodel = "large-v3"\nmodel_path = '
+                    + json.dumps(str(models))
+                )
+                name = "ggml-large-v3.bin" if installed else "ggml-medium.bin"
+                with (models / name).open("wb") as file:
+                    file.truncate(3_095_033_483 if installed else 1_533_763_059)
+                cfg = Config(root, root, root)
+                with (
+                    patch("voice_minutes.cli.shutil.which", return_value="binary"),
+                    patch(
+                        "voice_minutes.cli.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0, "ChatGPT", ""),
+                    ),
+                    patch(
+                        "voice_minutes.cli.NotionClient.token",
+                        return_value="test-token",
+                    ),
+                ):
+                    self.assertEqual(
+                        check(cfg).get("speech_model_installed"), installed
+                    )
 
 
 class StatusTests(unittest.TestCase):

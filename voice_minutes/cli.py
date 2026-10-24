@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 from datetime import datetime
 
 from .integrations import CodexSummarizer, LocalASR, NotionClient, cancel_active_child
@@ -54,10 +55,27 @@ def check(cfg, remote=False):
     }
     for name in ["minutes", "codex", "ffmpeg", "ffprobe"]:
         result[name + "_available"] = bool(shutil.which(getattr(cfg, name + "_bin")))
-    model = cfg.data / "minutes/models/ggml-medium.bin"
-    result["medium_model_installed"] = (
-        model.is_file() and model.stat().st_size > 1_400_000_000
-    )
+    try:
+        speech = tomllib.loads((cfg.data / "minutes-config.toml").read_text())[
+            "transcription"
+        ]
+        name = speech["model"]
+        minimum = {
+            "tiny": 70_000_000,
+            "base": 130_000_000,
+            "small": 400_000_000,
+            "medium": 1_400_000_000,
+            "large-v3": 3_000_000_000,
+        }[name]
+        folder = Path(
+            speech.get("model_path", cfg.data / "minutes/models")
+        ).expanduser()
+        model = folder / f"ggml-{name}.bin"
+        result["speech_model_installed"] = (
+            model.is_file() and model.stat().st_size > minimum
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        result["speech_model_installed"] = False
     result["isolated_codex_auth"] = bool((cfg.data / "codex/auth.json").is_file())
     try:
         env = {
