@@ -140,7 +140,7 @@ class GenerationTests(unittest.TestCase):
             nonlocal calls
             if data["mode"] == "detail":
                 calls += 1
-                if calls == 1:
+                if calls <= 2:
                     return part_for(data["units"][:1])
             return fake_generation(data, **kwargs)
 
@@ -159,6 +159,39 @@ class GenerationTests(unittest.TestCase):
 
         with self.assertRaises(Retryable):
             RecordBuilder(self.cfg, generate)({"text": "合意していません。"})
+
+    def test_rejected_greeting_exclusion_gets_corrective_generation(self):
+        attempts = []
+
+        def generate(data, **kwargs):
+            if data["mode"] == "detail":
+                attempts.append(data)
+                if not data.get("correction"):
+                    return {
+                        "sections": [],
+                        "excluded": [{"source_ids": ["S000001"], "reason": "greeting"}],
+                    }
+            return fake_generation(data, **kwargs)
+
+        record = RecordBuilder(self.cfg, generate)({"text": "乾杯!"})
+        self.assertEqual(record["sections"][0]["entries"][0]["text"], "乾杯!")
+        self.assertEqual(record["excluded"], [])
+        self.assertEqual(len(attempts), 2)
+
+    def test_generator_is_given_exact_supported_exclusion_choices(self):
+        requests = []
+
+        def generate(data, **kwargs):
+            if data["mode"] == "detail":
+                requests.append(data)
+            return fake_generation(data, **kwargs)
+
+        RecordBuilder(self.cfg, generate)(
+            {"text": "こんにちは。乾杯!上限は3万円です。"}
+        )
+        self.assertEqual(
+            requests[0].get("allowed_exclusions"), {"S000001": ["greeting"]}
+        )
 
     def test_retry_regenerates_summary_with_unsupported_due_date(self):
         corrected, summary_calls = False, []

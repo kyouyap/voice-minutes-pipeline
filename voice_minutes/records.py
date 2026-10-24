@@ -291,28 +291,42 @@ class RecordBuilder:
             "units": units,
             "context": context,
             "allowed_speakers": sorted(speakers),
+            "allowed_exclusions": {
+                u["id"]: reasons
+                for u in units
+                if (
+                    reasons := [
+                        reason
+                        for reason in ("filler", "greeting", "non_speech")
+                        if _skippable(u["text"], reason)
+                    ]
+                )
+            },
         }
-        try:
-            value = self._cached(
-                folder,
-                data,
-                DETAIL_PROMPT,
-                PART_SCHEMA,
-                lambda v: validate_part(v, units),
-            )
-            return [value]
-        except Retryable as error:
-            if len(units) < 2 or error.code not in {
-                "record_invalid_part",
-                "codex_invalid_schema",
-            }:
-                raise
-            middle = len(units) // 2
-            return self._detail(
-                folder, units[:middle], context, speakers
-            ) + self._detail(
-                folder, units[middle:], (context + units[:middle])[-2:], speakers
-            )
+        for attempt in range(2):
+            try:
+                value = self._cached(
+                    folder,
+                    data,
+                    DETAIL_PROMPT,
+                    PART_SCHEMA,
+                    lambda v: validate_part(v, units),
+                )
+                return [value]
+            except Retryable as error:
+                if error.code not in {"record_invalid_part", "codex_invalid_schema"}:
+                    raise
+                if attempt == 0:
+                    data = data | {"correction": error.code}
+                    continue
+                if len(units) < 2:
+                    raise
+                middle = len(units) // 2
+                return self._detail(
+                    folder, units[:middle], context, speakers
+                ) + self._detail(
+                    folder, units[middle:], (context + units[:middle])[-2:], speakers
+                )
 
     def _metadata(self, folder, data, available, speakers):
         def validate(value):
