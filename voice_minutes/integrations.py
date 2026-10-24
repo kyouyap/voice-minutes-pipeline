@@ -520,3 +520,8 @@ class NotionClient:
             page_payload(self.cfg.data_source_id, job_id, recorded_at, summary),
             write=True,
         )
+
+    def publish(self, job_id, recorded_at, record, *, resume=False):
+        from .publishing import publish_record
+
+        return publish_record(self, job_id, recorded_at, record, resume=resume)

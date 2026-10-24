@@ -1,0 +1,269 @@
+import copy
+import io
+import json
+import tempfile
+import unittest
+import urllib.error
+import urllib.parse
+from pathlib import Path
+from unittest.mock import patch
+
+from test_records import record_fixture
+from voice_minutes.integrations import NotionClient
+from voice_minutes.pipeline import Config, Permanent, Retryable, Uncertain
+
+
+class FakeNotion:
+    """Stateful REST boundary, including writes that save then lose their reply."""
+
+    def __init__(self):
+        self.pages, self.children, self.blocks, self.requests = [], {}, {}, []
+        self.append_count = 0
+        self.read_cursors = []
+        self.fail_after_append = self.fail_before_append = self.fail_after_create = (
+            False
+        )
+        self.rate_limit = False
+
+    def add(self, parent, blocks):
+        created = []
+        for value in blocks:
+            node = copy.deepcopy(value)
+            node_id = f"block-{len(self.blocks) + 1}"
+            node.update(id=node_id, archived=False)
+            self.blocks[node_id] = node
+            self.children.setdefault(parent, []).append(node_id)
+            self.children[node_id] = []
+            created.append(self.read(node_id))
+        return created
+
+    def read(self, block_id):
+        node = copy.deepcopy(self.blocks[block_id])
+        node["has_children"] = bool(self.children[block_id])
+        return node
+
+    def __call__(self, req, timeout):
+        parsed = urllib.parse.urlparse(req.full_url)
+        path = parsed.path.removeprefix("/v1/")
+        query = urllib.parse.parse_qs(parsed.query)
+        body = json.loads(req.data) if req.data else None
+        method = req.get_method()
+        self.requests.append((method, path, body))
+        if method == "POST" and path.endswith("/query"):
+            job_id = body["filter"]["rich_text"]["equals"]
+            result = {"results": [p for p in self.pages if p["job_id"] == job_id]}
+        elif method == "POST" and path == "pages":
+            page = {
+                "id": f"page-{len(self.pages) + 1}",
+                "url": "https://example.test/page",
+                "job_id": body["properties"]["処理ID"]["rich_text"][0]["text"][
+                    "content"
+                ],
+            }
+            self.pages.append(page)
+            self.children[page["id"]] = []
+            self.add(page["id"], body["children"])
+            if self.fail_after_create:
+                self.fail_after_create = False
+                raise TimeoutError()
+            result = page
+        elif method == "GET" and path.endswith("/children"):
+            parent = path.split("/")[1]
+            nodes = [i for i in self.children[parent] if not self.blocks[i]["archived"]]
+            start = int(query.get("start_cursor", ["0"])[0])
+            self.read_cursors.append(start)
+            end = min(start + 7, len(nodes))
+            result = {
+                "results": [self.read(i) for i in nodes[start:end]],
+                "has_more": end < len(nodes),
+                "next_cursor": str(end) if end < len(nodes) else None,
+            }
+        elif method == "PATCH" and path.endswith("/children"):
+            self.append_count += 1
+            if self.rate_limit:
+                self.rate_limit = False
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "limited", {"Retry-After": "12"}, None
+                )
+            if self.fail_before_append:
+                self.fail_before_append = False
+                raise TimeoutError()
+            self.assert_request_limits(body)
+            result = {
+                "results": self.add(path.split("/")[1], body["children"]),
+                "has_more": False,
+                "next_cursor": None,
+            }
+            if self.fail_after_append:
+                self.fail_after_append = False
+                raise TimeoutError()
+        elif method == "PATCH" and path.startswith("blocks/"):
+            node = self.blocks[path.split("/")[1]]
+            node["archived"] = body["archived"]
+            result = self.read(node["id"])
+        else:
+            raise AssertionError((method, path))
+        return io.BytesIO(json.dumps(result, ensure_ascii=False).encode())
+
+    @staticmethod
+    def assert_request_limits(body):
+        assert len(body["children"]) <= 100
+        assert len(json.dumps(body, ensure_ascii=False).encode()) < 450000
+        for child in body["children"]:
+            content = child[child["type"]]
+            assert "children" not in content
+            assert len(content["rich_text"]) <= 100
+            assert all(len(t["text"]["content"]) <= 2000 for t in content["rich_text"])
+
+    def text(self, parent):
+        result = []
+        for node_id in self.children[parent]:
+            node = self.blocks[node_id]
+            if node["archived"]:
+                continue
+            result.append(
+                "".join(t["text"]["content"] for t in node[node["type"]]["rich_text"])
+            )
+            result.extend(self.text(node_id))
+        return result
+
+
+class PublishingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.cfg = Config(
+            root / "inbox", root / "data", root / "logs", data_source_id="ds"
+        )
+        self.fake = FakeNotion()
+        self.sleep = patch("voice_minutes.integrations.time.sleep", return_value=None)
+        self.sleep.start()
+        self.client = NotionClient(self.cfg, "test-token", self.fake)
+
+    def tearDown(self):
+        self.sleep.stop()
+        self.tmp.cleanup()
+
+    def publish(self, record, resume=False):
+        return self.client.publish(
+            "job", "2026-10-24T18:00:00+09:00", record, resume=resume
+        )
+
+    def test_large_nested_record_is_saved_and_verified_with_pagination(self):
+        record = record_fixture("".join(f"項目{i:03}です。" for i in range(230)))
+        entries = record["sections"][0]["entries"]
+        entries[1]["reply_to"] = "E000001"
+        entries[2]["reply_to"] = "E000002"
+        page = self.publish(record)
+        text = "\n".join(self.fake.text(page["id"]))
+        for i in range(230):
+            self.assertEqual(text.count(f"項目{i:03}です。"), 1)
+        self.assertNotIn("記録を整理中", text)
+        self.assertEqual(len(self.fake.pages), 1)
+        self.assertGreater(self.fake.append_count, 3)
+        self.assertTrue(any(cursor > 0 for cursor in self.fake.read_cursors))
+        manifest = json.loads(
+            (self.cfg.data / "summaries/job.publish.json").read_text()
+        )
+        self.assertTrue(manifest["complete"])
+
+    def test_large_japanese_payload_is_bounded_by_bytes(self):
+        record = record_fixture()
+        record["summary"]["highlights"] = [
+            {"kind": "ideas", "text": "あ" * 2900 + str(i), "entry_ids": ["E000001"]}
+            for i in range(100)
+        ]
+        self.publish(record)
+        self.assertGreaterEqual(self.fake.append_count, 2)
+        for method, path, body in self.fake.requests:
+            if method == "PATCH" and path.endswith("/children"):
+                self.fake.assert_request_limits(body)
+
+    def test_saved_append_with_lost_response_is_not_repeated(self):
+        record = record_fixture("".join(f"項目{i:03}です。" for i in range(150)))
+        self.fake.fail_after_append = True
+        with self.assertRaises(Uncertain):
+            self.publish(record)
+        first_saved = len(self.fake.children["page-1"])
+        page = self.publish(record, resume=True)
+        text = "\n".join(self.fake.text(page["id"]))
+        self.assertGreater(first_saved, 1)
+        self.assertEqual(text.count("項目000です。"), 1)
+        self.assertEqual(text.count("項目149です。"), 1)
+        self.assertEqual(len(self.fake.pages), 1)
+
+    def test_unsaved_sent_append_remains_uncertain_without_retry(self):
+        record = record_fixture()
+        self.fake.fail_before_append = True
+        with self.assertRaises(Uncertain):
+            self.publish(record)
+        for _ in range(2):
+            with self.assertRaises(Uncertain):
+                self.publish(record, resume=True)
+        self.assertEqual(self.fake.append_count, 1)
+
+    def test_created_page_with_lost_response_is_recovered(self):
+        self.fake.fail_after_create = True
+        with self.assertRaises(Uncertain):
+            self.publish(record_fixture())
+        self.publish(record_fixture(), resume=True)
+        self.assertEqual(len(self.fake.pages), 1)
+
+    def test_rate_limited_append_is_safe_to_retry(self):
+        self.fake.rate_limit = True
+        with self.assertRaises(Retryable) as error:
+            self.publish(record_fixture())
+        self.assertEqual(error.exception.delay, 12)
+        self.publish(record_fixture(), resume=True)
+        self.assertEqual(len(self.fake.pages), 1)
+
+    def test_changed_content_or_lost_manifest_is_not_adopted(self):
+        record = record_fixture()
+        self.fake.fail_after_append = True
+        with self.assertRaises(Uncertain):
+            self.publish(record)
+        changed = copy.deepcopy(record)
+        changed["summary"]["overview"] = "内容を変えた。"
+        with self.assertRaises(Permanent):
+            self.publish(changed, resume=True)
+        (self.cfg.data / "summaries/job.publish.json").unlink()
+        with self.assertRaises(Uncertain):
+            self.publish(record, resume=True)
+        self.assertEqual(len(self.fake.pages), 1)
+
+    def test_mismatching_remote_content_is_not_overwritten(self):
+        self.fake.fail_after_append = True
+        record = record_fixture()
+        with self.assertRaises(Uncertain):
+            self.publish(record)
+        node = self.fake.blocks[self.fake.children["page-1"][1]]
+        node[node["type"]]["rich_text"][0]["text"]["content"] = "人間の変更"
+        with self.assertRaises(Permanent):
+            self.publish(record, resume=True)
+        self.assertEqual(self.fake.append_count, 1)
+
+    def test_corrupted_manifest_cannot_publish_different_blocks(self):
+        record = record_fixture()
+        self.fake.rate_limit = True
+        with self.assertRaises(Retryable):
+            self.publish(record)
+        path = self.cfg.data / "summaries/job.publish.json"
+        manifest = json.loads(path.read_text())
+        node = manifest["operations"][0]["blocks"][0]
+        node[node["type"]]["rich_text"][0]["text"]["content"] = "壊れた保存内容"
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises(Permanent):
+            self.publish(record, resume=True)
+        self.assertEqual(self.fake.append_count, 1)
+
+    def test_existing_page_without_manifest_is_not_adopted_as_new_record(self):
+        record = record_fixture()
+        self.publish(record)
+        (self.cfg.data / "summaries/job.publish.json").unlink()
+        with self.assertRaises(Permanent):
+            self.publish(record)
+        self.assertEqual(len(self.fake.pages), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
