@@ -113,8 +113,8 @@
 - [x] Inspect readable output and assert critical facts/uncertainties and internal coverage. Record that semantic coverage is evaluated, not guaranteed solely by source-ID coverage.
 - [x] Run complete unit suite and ruff; Expected: PASS。Baseline ResourceWarningは既存のため新規の警告増加を区別する。
 - [x] Request one fresh whole-change review using plan/spec and task ledger. Address important findings with RED→GREEN regression coverage.
-- [ ] Bring only changed source files back to the original checkout after verifying its original file hashes; preserve unrelated untracked files. Restart the existing service if permitted and verify the new process separately from any new recording's publication.
-- [ ] Commit implementation/docs, update the plan checkboxes, and report verified results plus remaining live-only checks.
+- [x] Bring only changed source files back to the original checkout after verifying its original file hashes; preserve unrelated untracked files. Restart the existing service if permitted and verify the new process separately from any new recording's publication.
+- [x] Commit implementation/docs, update the plan checkboxes, and report verified results plus remaining live-only checks.
 
 ## Self-review / execution
 
