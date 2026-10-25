@@ -63,6 +63,8 @@ class ProcessFlowTests(unittest.TestCase):
                 cloud_enabled=True,
                 minutes_bin=str(minutes),
                 codex_bin=str(codex),
+                # This executable is a tiny ASR fixture; real host pressure is covered separately.
+                resource_guard_enabled=False,
                 data_source_id="fake-ds",
             )
             fake = FakeNotion()
