@@ -376,6 +376,26 @@ class MemoryStore:
                             (self.scope,kind,key)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def person_context(self,person_ids,*,limit=12):
+        result=[]
+        fact_keys={'attribute','value','quote','valid_from','valid_to','state','source'}
+        for person in self.people():
+            if person['id'] not in person_ids:continue
+            facts=[{k:v for k,v in fact.items() if k in fact_keys} for fact in person['facts'][-5:]]
+            quotes=[]
+            for row in self.db.execute('SELECT * FROM memory_decisions WHERE scope=? AND active=1 ORDER BY rowid DESC',
+                                        (self.scope,)):
+                decision=json.loads(row['data'])
+                if decision.get('person_id')!=person['id'] or decision.get('state') not in ('confirmed','matched') \
+                    or not self.allowed(row['recording_id']):continue
+                unit=next((u for u in self.units(row['recording_id'],row['asr_hash']) if u['id']==row['source_id']),None)
+                if unit:quotes.append({'text':unit['text'][:240],'recording_id':row['recording_id'],
+                    'source_id':row['source_id'],'state':decision['state']})
+                if len(quotes)>=3:break
+            result.append({'person_id':person['id'],'name':person['name'],'facts':facts,'past_utterances':quotes})
+            if len(result)>=limit:break
+        return result
+
     def map(self,kind,key,data):
         with self.transaction():
             self.db.execute('INSERT INTO memory_mappings VALUES(?,?,?,?) ON CONFLICT(scope,kind,local_key) '

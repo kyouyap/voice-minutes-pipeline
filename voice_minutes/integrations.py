@@ -31,7 +31,7 @@ def cancel_active_child():
 
 
 def validate_summary(value):
-    if value.get("version") == 2:
+    if value.get("version") in (2,3):
         from .records import validate_record
 
         validate_record(value)
@@ -301,10 +301,10 @@ class CodexSummarizer:
             except Exception:
                 raise Retryable("codex_invalid_schema") from None
 
-    def detailed(self, transcript):
+    def detailed(self, transcript, *, enrichment=None):
         from .records import RecordBuilder
 
-        return RecordBuilder(self.cfg, self.generate)(transcript)
+        return RecordBuilder(self.cfg, self.generate)(transcript,enrichment=enrichment)
 
     def __call__(self, transcript):
         return self.detailed(transcript)
@@ -319,7 +319,7 @@ def rich(text):
 
 def page_payload(data_source_id, job_id, recorded_at, s):
     validate_summary(s)
-    detailed = s.get("version") == 2
+    detailed = s.get("version") in (2,3)
     if detailed:
         s = s["summary"]
         recorded_at = (

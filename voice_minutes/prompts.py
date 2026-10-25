@@ -62,6 +62,14 @@ correctionがある場合は前回の生成が構造・参照・網羅性・除�
 """
 )
 
+ENRICHED_DETAIL_PROMPT = DETAIL_PROMPT.replace('--- DATA (JSON) ---', '''
+unitsのtextには確認済み用語の補正が適用されている。元表記へ戻さない。
+verified_speakerは当該原文に根拠のある人物対応。名前を他の原文へ流用しない。
+speaker_groupが異なる原文は一つの発言へ統合しない。candidate/unresolvedのspeakerはnull。
+人物が分かったことだけで、担当・決定・約束・受諾を確定しない。
+knowledge_contextは必要な人物の背景情報。candidateとconfirmedを分けて読み、今回発言した内容を補わない。
+--- DATA (JSON) ---''')
+
 SUMMARY_PROMPT = (
     COMMON
     + """

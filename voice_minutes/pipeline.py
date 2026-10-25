@@ -381,7 +381,7 @@ class Pipeline:
                     continue
                 result = json.loads(summary.read_text())
                 validate_summary(result)
-                detailed = result.get("version") == 2
+                detailed = result.get("version") in (2,3)
                 resume = stage == "publishing"
                 if detailed:
                     original = json.loads(transcript.read_text())["text"]

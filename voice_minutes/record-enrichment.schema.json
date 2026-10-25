@@ -1,0 +1,17 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,
+ "required":["source_hash","speakers","corrections","knowledge_refs"],"properties":{
+  "source_hash":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+  "speakers":{"type":"array","items":{"type":"object","additionalProperties":false,
+   "required":["source_id","person_id","display_name","state","evidence_refs"],"properties":{
+    "source_id":{"type":"string"},"person_id":{"type":["string","null"]},
+    "display_name":{"type":"string","minLength":1,"maxLength":200},
+    "state":{"enum":["confirmed","matched","candidate","unresolved"]},
+    "evidence_refs":{"type":"array","items":{"type":"string"}}}}},
+  "corrections":{"type":"array","items":{"type":"object","additionalProperties":false,
+   "required":["source_id","start","end","before","after","rule_id"],"properties":{
+    "source_id":{"type":"string"},"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+    "before":{"type":"string","minLength":1},"after":{"type":"string","minLength":1},"rule_id":{"type":"string","minLength":1}}}},
+  "knowledge_refs":{"type":"array","items":{"type":"string","maxLength":300}}
+ }
+}
