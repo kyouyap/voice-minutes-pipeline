@@ -57,6 +57,27 @@ class NotionMemory:
         self.client, self.store = client, store
         self.before_egress = lambda: None
 
+    def ui_enabled(self):
+        return bool((self.store.mapping("ui", "enabled") or {}).get("ready"))
+
+    def _ui(self):
+        from .notion_ui import SimpleMemoryUI
+
+        return SimpleMemoryUI(self)
+
+    def install_ui(self):
+        result = self._ui().install()
+        table = self._table("pending")
+        source = self._request("GET", "data_sources/" + table["data_source_id"])
+        self._configure_views(table, source["properties"])
+        self.project_people_and_terms()
+        self.refresh_ui()
+        return result
+
+    def refresh_ui(self):
+        if self.ui_enabled():
+            self._ui().refresh()
+
     def _request(self, *args, recording_ids=(), **kwargs):
         if self.store.scope != "normal":
             raise ValueError("local_notion_forbidden")
@@ -212,13 +233,18 @@ class NotionMemory:
                 properties,
                 key=lambda n: priority.index(n) if n in priority else len(priority),
             )
+            visible = (
+                {"確認内容", "状態", "対象の会話", "名前", "声の登録", "正式表記"}
+                if self.ui_enabled()
+                else set(properties) - {"管理キー", "質問版"}
+            )
             configuration = {
                 **view["configuration"],
                 "wrap_cells": True,
                 "properties": [
                     {
                         "property_id": p["id"],
-                        "visible": name not in ("管理キー", "質問版"),
+                        "visible": name in visible,
                         "wrap": True,
                     }
                     for name in ordered
@@ -233,9 +259,7 @@ class NotionMemory:
             )
             reread = self._request("GET", "views/" + view["id"])
             hidden = {
-                unquote(p["id"])
-                for n, p in properties.items()
-                if n in ("管理キー", "質問版")
+                unquote(p["id"]) for n, p in properties.items() if n not in visible
             }
             values = {
                 unquote(p["property_id"]): p.get("visible", True)
@@ -504,6 +528,7 @@ class NotionMemory:
             mapping = self.store.mapping("question", question["id"]) or {"versions": {}}
             mapping["versions"][question["version"]] = row["id"]
             mapping["id"] = row["id"]
+            mapping["url"] = row["url"]
             mapping["version"] = question["version"]
             mapping.pop("projected_source_page", None)
             self.store.map("question", question["id"], mapping)
@@ -553,10 +578,11 @@ class NotionMemory:
         self.requests = []
         if self.store.scope != "normal":
             return []
+        ui_answers = self._ui().poll_answers() if self.ui_enabled() else []
         last = self.store.mapping("poll", "last")
         interval = getattr(self.client.cfg, "memory_poll_seconds", 300)
         if last and now < last["at"] + interval:
-            return []
+            return ui_answers
         ds = self._table("pending")["data_source_id"]
         rows = self._list(
             f"data_sources/{ds}/query",
@@ -595,7 +621,8 @@ class NotionMemory:
                 )
             )
         self.store.map("poll", "last", {"at": now})
-        return snapshots
+        ui_ids = {s.question_id for s in ui_answers}
+        return ui_answers + [s for s in snapshots if s.question_id not in ui_ids]
 
     def request_result(self, row, message):
         # Only machine-owned fields; leave the user's request and scope untouched.
@@ -669,7 +696,7 @@ class NotionMemory:
                 profile = rich("会話から分かる情報を少しずつ追加します。")
             properties = {
                 "名前": {"title": rich(person["name"])},
-                "プロフィール": {"rich_text": profile},
+                "プロフィール": {"rich_text": [] if self.ui_enabled() else profile},
                 "確認状態": select(
                     "確認済み" if person["identity_state"] == "confirmed" else "候補"
                 ),
@@ -710,6 +737,8 @@ class NotionMemory:
                     recording_ids=origins,
                 )
             self.store.map("person", person["id"], {"id": row["id"], "url": row["url"]})
+            if self.ui_enabled():
+                self._ui().project_person(person, row)
             count["people"] += 1
         for rule in self.store.rules():
             if refs and rule["id"] not in refs and "rule:" + rule["id"] not in refs:
@@ -737,6 +766,8 @@ class NotionMemory:
                     recording_ids=origins,
                 )
             self.store.map("rule", rule["id"], {"id": row["id"], "url": row["url"]})
+            if self.ui_enabled():
+                self._ui().project_term(rule, row)
             count["terms"] += 1
         return count
 
@@ -751,14 +782,26 @@ class NotionMemory:
         page_id = mapping["versions"][version]
         row = self._request("GET", "pages/" + page_id)
         props = row["properties"]
+        submission = self.store.mapping("ui_submission", question_id) or {}
+        native = (
+            self.ui_enabled()
+            and not text(props.get("回答", {}))
+            and submission.get("version") == version
+            and "answer" in result
+            and submission.get("answer") == result["answer"]
+            and submission.get("target") == result.get("target")
+        )
         if text(props.get("質問版", {})) != version or (
-            "answer" in result and text(props.get("回答", {})) != result["answer"]
+            "answer" in result
+            and text(props.get("回答", {})) != result["answer"]
+            and not native
         ):
             return
         if (
             "target" in result
             and TARGETS.get(props.get("反映先", {}).get("select", {}).get("name"))
             != result["target"]
+            and not native
         ):
             return
         state = {
@@ -770,6 +813,19 @@ class NotionMemory:
             "reconfirm": "再確認",
         }.get(result["state"], "一部保留")
         machine = {"状態": select(state), "結果": rt(result.get("message", ""))}
+        if native:
+            machine.update(
+                {
+                    "回答": rt(submission["answer"]),
+                    "反映先": select(
+                        next(
+                            label
+                            for label, target in TARGETS.items()
+                            if target == submission["target"]
+                        )
+                    ),
+                }
+            )
         if result.get("person_state"):
             machine["人物の反映"] = select(
                 "確認済み" if result["person_state"] == "confirmed" else "保留"

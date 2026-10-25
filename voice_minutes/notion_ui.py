@@ -2,6 +2,10 @@
 
 import copy
 import json
+import threading
+import time
+from datetime import datetime, timedelta
+from functools import wraps
 from urllib.parse import unquote
 
 from .integrations import rich
@@ -12,6 +16,16 @@ from .pipeline import Permanent, Retryable, Uncertain
 
 NAME_PLACEHOLDER = "ここに名前・呼び名を入力"
 ANSWER_PLACEHOLDER = "ここに回答を入力"
+_UI_LOCK = threading.RLock()
+
+
+def ui_locked(function):
+    @wraps(function)
+    def locked(*args, **kwargs):
+        with _UI_LOCK:
+            return function(*args, **kwargs)
+
+    return locked
 
 
 def block(kind, value="", *, children=None, control=None, field=None):
@@ -125,11 +139,14 @@ class SimpleMemoryUI:
                 tree = node[node["type"]]["children"]
         return node
 
-    def _sync(self, page_id, body, *, question=None, origins=()):
+    def _sync(self, page_id, body, *, question=None, origins=(), profile_person=None):
         clean, controls, fields, anchors = self._prepare(body)
         version = fingerprint(
             [
                 clean,
+                controls,
+                fields,
+                profile_person,
                 question.get("id") if question else None,
                 question.get("version") if question else None,
                 question.get("state") if question else None,
@@ -162,7 +179,7 @@ class SimpleMemoryUI:
                         self._request(
                             "PATCH",
                             "blocks/" + node["id"],
-                            {"archived": True},
+                            {"in_trash": True},
                             write=True,
                             origins=origins,
                         )
@@ -212,13 +229,15 @@ class SimpleMemoryUI:
             "anchors": anchors,
             "origins": list(origins),
         }
-        state["projected_edit"] = self._request(
-            "GET", "pages/" + page_id, origins=origins
-        ).get("last_edited_time")
+        metadata = self._request("GET", "pages/" + page_id, origins=origins)
+        state["projected_edit"] = metadata.get("last_edited_time")
+        state["projected_editor"] = metadata.get("last_edited_by", {}).get("id")
         if question:
             state.update(
                 question_id=question["id"], question_version=question["version"]
             )
+        if profile_person:
+            state["profile_person"] = profile_person
         self.store.map("ui_frame", page_id, state)
         return state
 
@@ -226,7 +245,7 @@ class SimpleMemoryUI:
         for node in self._children(page_id):
             if node["type"] == "paragraph" and text(node["paragraph"]) == ROOT_TEXT:
                 self._request(
-                    "PATCH", "blocks/" + node["id"], {"archived": True}, write=True
+                    "PATCH", "blocks/" + node["id"], {"in_trash": True}, write=True
                 )
 
     def _move_database(self, key, parent, title):
@@ -271,8 +290,8 @@ class SimpleMemoryUI:
         }
         if key == "people":
             body["filter"] = {"property": "確認状態", "select": {"equals": "確認済み"}}
-        self._request("PATCH", "views/" + views[0]["id"], body, write=True)
-        readback = self._request("GET", "views/" + views[0]["id"])
+        view = self._gallery_view(table, views, key, body, first=True)
+        readback = self._request("GET", "views/" + view["id"])
         actual = readback.get("configuration", {})
         shown = {
             unquote(p["property_id"])
@@ -282,26 +301,57 @@ class SimpleMemoryUI:
         expected = {unquote(properties[name]["id"]) for name in visible}
         if actual.get("type") != "gallery" or shown != expected:
             raise Uncertain("notion_ui_gallery_unverified", delay=60)
-        if key == "people" and not any(v.get("name") == "候補" for v in views):
-            intent = self.store.mapping("ui", "candidate_view")
-            if intent and intent.get("phase") == "sending":
-                raise Uncertain("notion_ui_candidate_view_unconfirmed", delay=60)
-            self.store.map("ui", "candidate_view", {"phase": "sending"})
-            self._request(
-                "POST",
-                "views",
+        if key == "people":
+            self._gallery_view(
+                table,
+                views,
+                "candidate_view",
                 {
-                    "database_id": table["id"],
-                    "data_source_id": table["data_source_id"],
-                    "type": "gallery",
                     "name": "候補",
                     "configuration": configuration,
                     "filter": {"property": "確認状態", "select": {"equals": "候補"}},
                 },
-                write=True,
             )
-            self.store.map("ui", "candidate_view", {"phase": "ready"})
 
+    def _gallery_view(self, table, views, key, body, *, first=False):
+        intent = self.store.mapping("ui_view", key) or {}
+        view = next(
+            (
+                v
+                for v in views
+                if (v.get("type") or v.get("configuration", {}).get("type"))
+                == "gallery"
+                and (v["id"] == intent.get("id") or v.get("name") == body["name"])
+            ),
+            None,
+        )
+        if view:
+            self._request("PATCH", "views/" + view["id"], body, write=True)
+        else:
+            if intent.get("phase") == "sending":
+                raise Uncertain("notion_ui_view_create_unconfirmed", delay=60)
+            self.store.map("ui_view", key, {"phase": "sending"})
+            try:
+                view = self._request(
+                    "POST",
+                    "views",
+                    {
+                        **body,
+                        "database_id": table["id"],
+                        "data_source_id": table["data_source_id"],
+                        "type": "gallery",
+                        "position": {"type": "start" if first else "end"},
+                    },
+                    write=True,
+                )
+            except Retryable as error:
+                if not isinstance(error, Uncertain):
+                    self.store.map("ui_view", key, {"phase": "prepared"})
+                raise
+        self.store.map("ui_view", key, {"phase": "ready", "id": view["id"]})
+        return view
+
+    @ui_locked
     def install(self):
         if self.store.scope != "normal":
             raise ValueError("local_notion_forbidden")
@@ -367,7 +417,13 @@ class SimpleMemoryUI:
         )
         representatives = q.get("representatives", [])
         body = [block("heading_2", title)]
-        if representatives:
+        if kind == "profile_name":
+            title = "名前を変更しますか？"
+            body = [
+                block("heading_2", title),
+                block("paragraph", "新しい名前：「" + q["new_name"] + "」"),
+            ]
+        if representatives and kind not in ("profile_name", "revoke"):
             body.append(block("quote", "\n\n".join(r["text"] for r in representatives)))
         if kind == "person":
             if suggested:
@@ -411,7 +467,7 @@ class SimpleMemoryUI:
             )
         elif kind == "word":
             rule = q.get("rule", {})
-            after = rule.get("after")
+            after = rule.get("after") or next(iter(q.get("candidates", [])), None)
             if after:
                 body.append(
                     block(
@@ -440,7 +496,8 @@ class SimpleMemoryUI:
                 )
         elif kind in ("revoke", "profile_name"):
             answer = "取り消す" if kind == "revoke" else "変更する"
-            body.append(block("paragraph", q.get("reason", "")))
+            if kind == "revoke":
+                body.append(block("paragraph", q.get("reason", "")))
             body.append(
                 block("to_do", answer, control={"kind": "answer", "answer": answer})
             )
@@ -492,11 +549,13 @@ class SimpleMemoryUI:
     def _rows(self):
         return [q for q in self.store.questions() if self._safe(q)]
 
+    @ui_locked
     def refresh(self):
         setup = self.store.mapping("ui", "enabled")
         if not setup:
             return
         pending = [q for q in self._rows() if q["state"] == "pending"]
+        pending.sort(key=lambda q: 0 if q["kind"] in ("profile_name", "revoke") else 1)
         held = [q for q in self._rows() if q["state"] == "held"]
         page = setup["check_id"]
         if pending:
@@ -514,12 +573,12 @@ class SimpleMemoryUI:
                         children=[
                             link(
                                 "保留した確認を開く",
-                                self.store.mapping("question", q["id"])["url"],
+                                mapping.get("url")
+                                or "https://www.notion.so/"
+                                + mapping["id"].replace("-", ""),
                             )
                             for q in held
-                            if (self.store.mapping("question", q["id"]) or {}).get(
-                                "url"
-                            )
+                            if (mapping := self.store.mapping("question", q["id"]))
                         ]
                         or [block("paragraph", "履歴から保留した確認を開けます。")],
                     )
@@ -559,9 +618,17 @@ class SimpleMemoryUI:
         cursor = (self.store.mapping("ui", "poll_cursor") or {}).get("edit")
         query = {"page_size": 100}
         if cursor:
+            try:
+                overlap = (
+                    (datetime.fromisoformat(cursor) - timedelta(seconds=120))
+                    .isoformat(timespec="milliseconds")
+                    .replace("+00:00", "Z")
+                )
+            except ValueError:
+                overlap = cursor
             query["filter"] = {
                 "timestamp": "last_edited_time",
-                "last_edited_time": {"on_or_after": cursor},
+                "last_edited_time": {"on_or_after": overlap},
             }
         table = self.memory._table("pending")
         metadata.extend(
@@ -569,11 +636,17 @@ class SimpleMemoryUI:
                 "data_sources/" + table["data_source_id"] + "/query", query
             )
         )
+        if any(frame.get("profile_person") for frame in frames.values()):
+            people = self.memory._table("people")
+            metadata.extend(
+                self.memory._list(
+                    "data_sources/" + people["data_source_id"] + "/query", query
+                )
+            )
         present = {obj["id"] for obj in metadata}
         for page in frames:
-            if (self.store.mapping("ui_poll", page) or {}).get(
-                "pending"
-            ) and page not in present:
+            poll = self.store.mapping("ui_poll", page) or {}
+            if (poll.get("pending") or poll.get("settling")) and page not in present:
                 metadata.append(self._request("GET", "pages/" + page))
         newest = max(
             [m.get("last_edited_time") or "" for m in metadata] + [cursor or ""]
@@ -586,23 +659,64 @@ class SimpleMemoryUI:
             frame = frames[page]
             poll = self.store.mapping("ui_poll", page) or {}
             seen = poll.get("edit", frame.get("projected_edit"))
+            editor = obj.get("last_edited_by", {}).get("id")
+            seen_editor = poll.get(
+                "editor",
+                frame.get(
+                    "projected_editor",
+                    (self.store.mapping("ui", "creator") or {}).get("id"),
+                ),
+            )
             if (
-                poll.get("pending")
+                page == setup.get("check_id")
+                or poll.get("pending")
+                or poll.get("settling")
                 or not obj.get("last_edited_time")
                 or obj["last_edited_time"] != seen
+                or editor != seen_editor
             ):
-                changed.append((page, frame, obj.get("last_edited_time")))
+                edit = obj.get("last_edited_time")
+                try:
+                    settling = (
+                        time.time() < datetime.fromisoformat(edit).timestamp() + 120
+                    )
+                except (ValueError, TypeError):
+                    settling = True
+                changed.append(
+                    (
+                        page,
+                        frame,
+                        {"edit": edit, "editor": editor, "settling": settling},
+                    )
+                )
         return changed, newest
 
+    def _nodes(self, page, origins):
+        tree = self._tree(self._children(page, origins), origins)
+        result = {}
+
+        def walk(nodes):
+            for node in nodes:
+                result[node["id"]] = node
+                walk(node[node["type"]].get("children", []))
+
+        walk(tree)
+        return result
+
+    @ui_locked
     def poll_answers(self):
         answers = {}
         frames = {
             page: frame
             for page, frame in self._frames()
-            if frame.get("phase") == "ready" and frame.get("question_id")
+            if frame.get("phase") == "ready"
+            and (frame.get("question_id") or frame.get("profile_person"))
         }
         changed, newest = self._changed_pages(frames)
         for page, frame, edit in changed:
+            if frame.get("profile_person"):
+                self._poll_profile(page, frame, edit)
+                continue
             if frame.get("phase") != "ready" or not frame.get("question_id"):
                 continue
             q = self.store.get_question(frame["question_id"])
@@ -612,14 +726,13 @@ class SimpleMemoryUI:
                 or q["state"] not in ("pending", "held")
                 or not self._safe(q)
             ):
-                self.store.map("ui_poll", page, {"edit": edit, "pending": False})
+                self.store.map("ui_poll", page, {**edit, "pending": False})
                 continue
+            nodes = self._nodes(page, frame["origins"])
             checked, scopes = [], []
             valid = True
             for anchor in frame.get("anchors", []):
-                obj = self._request(
-                    "GET", "blocks/" + anchor["id"], origins=frame["origins"]
-                )
+                obj = nodes.get(anchor["id"], {})
                 if (
                     obj.get("archived")
                     or obj.get("in_trash")
@@ -629,12 +742,10 @@ class SimpleMemoryUI:
                     valid = False
                     break
             if not valid:
-                self.store.map("ui_poll", page, {"edit": edit})
+                self.store.map("ui_poll", page, edit)
                 continue
             for control in frame["controls"]:
-                obj = self._request(
-                    "GET", "blocks/" + control["id"], origins=frame["origins"]
-                )
+                obj = nodes.get(control["id"], {})
                 if (
                     obj.get("archived")
                     or obj.get("in_trash")
@@ -646,7 +757,7 @@ class SimpleMemoryUI:
                 if obj["to_do"].get("checked"):
                     (scopes if control["kind"] == "target" else checked).append(control)
             if not valid or len(checked) != 1 or len(scopes) > 1:
-                self.store.map("ui_poll", page, {"edit": edit})
+                self.store.map("ui_poll", page, edit)
                 continue
             action = checked[0]
             person_id, new_person = (
@@ -668,9 +779,7 @@ class SimpleMemoryUI:
                 answer = person["name"]
             if action["kind"] in ("input", "new_person"):
                 field = "new_name" if new_person else "answer"
-                obj = self._request(
-                    "GET", "blocks/" + frame["fields"][field], origins=frame["origins"]
-                )
+                obj = nodes.get(frame["fields"][field], {})
                 if (
                     obj.get("type") != "paragraph"
                     or obj.get("archived")
@@ -692,12 +801,158 @@ class SimpleMemoryUI:
             prior = answers.get(q["id"])
             # Conflicting answers on duplicate projections also fail closed.
             answers[q["id"]] = snapshot if prior is None or prior == snapshot else False
-            self.store.map("ui_poll", page, {"edit": edit, "pending": True})
+            self.store.map("ui_poll", page, {**edit, "pending": True})
             # Checked answers remain pending until the store consumes them. A failed
             # downstream write must see the same action again on the next poll.
         self.store.map("ui", "poll_cursor", {"edit": newest})
-        return [value for value in answers.values() if value]
+        accepted = [value for value in answers.values() if value]
+        for snapshot in accepted:
+            self.store.map(
+                "ui_submission",
+                snapshot.question_id,
+                {
+                    "version": snapshot.question_version,
+                    "answer": snapshot.answer,
+                    "target": snapshot.target,
+                },
+            )
+        return accepted
 
+    def _poll_profile(self, page, frame, edit):
+        if any(not self.store.allowed(r) for r in frame.get("origins", [])):
+            return
+        nodes = self._nodes(page, frame["origins"])
+        selected = []
+        for control in frame["controls"]:
+            obj = nodes.get(control["id"], {})
+            if (
+                obj.get("archived")
+                or obj.get("in_trash")
+                or obj.get("type") != "to_do"
+                or text(obj["to_do"]) != control["label"]
+            ):
+                return
+            if obj["to_do"].get("checked"):
+                selected.append(control)
+        if len(selected) != 1:
+            self.store.map("ui_poll", page, edit)
+            return
+        person = next(
+            (
+                p
+                for p in self.store.people()
+                if p["id"] == frame["profile_person"]
+                and p["identity_state"] == "confirmed"
+            ),
+            None,
+        )
+        if not person:
+            return
+        action = selected[0]
+        name = None
+        if action["kind"] == "rename":
+            node = nodes.get(frame["fields"]["profile_name"], {})
+            if (
+                node.get("type") != "paragraph"
+                or node.get("archived")
+                or node.get("in_trash")
+            ):
+                return
+            name = text(node["paragraph"]).strip()
+            if (
+                not name
+                or name == NAME_PLACEHOLDER
+                or len(name) > 80
+                or any(c in name for c in "\n\r{}[]")
+            ):
+                return
+        candidates = [
+            person.get("identity_source"),
+            (person.get("origin_source") or {}).get("recording_id"),
+        ]
+        candidates.extend(
+            row[0]
+            for row in self.store.db.execute(
+                "SELECT id FROM memory_recordings WHERE scope=? ORDER BY rowid DESC",
+                (self.store.scope,),
+            )
+        )
+        record = next(
+            (
+                record
+                for rid in candidates
+                if rid
+                and (record := self.store.recording(rid))
+                and self.store.allowed(rid)
+            ),
+            None,
+        )
+        if not record:
+            return
+        units = self.store.units(record["id"], record["asr_hash"])
+        if not units:
+            return
+        source = {
+            "recording_id": record["id"],
+            "asr_hash": record["asr_hash"],
+            "source_ids": [u["id"] for u in units],
+        }
+        proposal = {
+            "key": "ui-profile:"
+            + fingerprint([person["id"], action["kind"], name, source]),
+            "source": source,
+            "person_id": person["id"],
+            "representatives": [],
+            "kind": "profile_name" if name else "revoke",
+        }
+        if name:
+            proposal.update(new_name=name, reason="同じ人物の名前の表記を変更します。")
+        else:
+            proposal.update(
+                revoke_samples=[
+                    row[0]
+                    for row in self.store.db.execute(
+                        "SELECT sample_id FROM memory_voice_links WHERE scope=? AND person_id=? AND active=1",
+                        (self.store.scope, person["id"]),
+                    )
+                ],
+                revoke_rules=[],
+                reason=person["name"] + "の声の登録を取り消します。",
+            )
+        self.store.freeze_question(proposal)
+        self.memory.project_pending()
+        self._request(
+            "PATCH",
+            "blocks/" + action["id"],
+            {"to_do": {"checked": False}},
+            write=True,
+            origins=(record["id"],),
+        )
+        self.store.map("ui_poll", page, edit)
+
+    def _remove_old_hint(self, page, origins):
+        if self.store.mapping("ui_cleaned", page):
+            return
+        creator = self.store.mapping("ui", "creator")
+        if not creator:
+            creator = {"id": self._request("GET", "users/me")["id"]}
+            self.store.map("ui", "creator", creator)
+        for node in self._children(page, origins):
+            if (
+                node["type"] == "paragraph"
+                and text(node["paragraph"]).startswith("訂正を依頼する")
+                and node.get("created_by", {}).get("id") == creator["id"]
+            ):
+                self._request(
+                    "PATCH",
+                    "blocks/" + node["id"],
+                    {"in_trash": True},
+                    write=True,
+                    origins=origins,
+                )
+        self.store.map("ui_cleaned", page, {"done": True})
+
+    @ui_locked
     def project_person(self, person, page):
         origins = tuple(
             {f["source"]["recording_id"] for f in person.get("facts", [])}
@@ -708,12 +963,44 @@ class SimpleMemoryUI:
             )
         )
         details = []
+        labels = {
+            "name": "名前",
+            "alias": "呼び名",
+            "relation": "関係",
+            "company": "会社",
+            "role": "役割",
+            "occupation": "職業",
+            "relationship": "関係",
+            "job": "仕事",
+            "affiliation": "所属",
+            "preference": "好み",
+            "interest": "関心",
+            "situation": "状況",
+            "event": "出来事",
+            "wish": "希望",
+        }
         for fact in person.get("facts", []):
+            state = {"confirmed": "確認済み", "rejected": "不採用"}.get(
+                fact["state"], "候補"
+            )
+            period = ""
+            if fact.get("valid_from") or fact.get("valid_to"):
+                period = (
+                    "\n時期："
+                    + str(fact.get("valid_from") or "開始時点不明")
+                    + "〜"
+                    + str(fact.get("valid_to") or "終了時点不明")
+                )
             details.append(
                 block(
                     "paragraph",
-                    fact["value"]
-                    + ("（確認済み）" if fact["state"] == "confirmed" else "（候補）"),
+                    labels.get(fact["attribute"], fact["attribute"])
+                    + "："
+                    + fact["value"]
+                    + "（"
+                    + state
+                    + "）"
+                    + period,
                 )
             )
             if fact.get("quote"):
@@ -721,7 +1008,29 @@ class SimpleMemoryUI:
             record = self.store.recording(fact["source"]["recording_id"])
             if record and record.get("notion_url"):
                 details.append(link("元の会話ログを開く", record["notion_url"]))
-        details.extend(self.memory._request_link())
+        if person["identity_state"] == "confirmed":
+            details.append(
+                block(
+                    "toggle",
+                    "名前を直す",
+                    children=[
+                        block("paragraph", NAME_PLACEHOLDER, field="profile_name"),
+                        block(
+                            "to_do",
+                            "この名前で訂正を依頼する",
+                            control={"kind": "rename", "person_id": person["id"]},
+                        ),
+                    ],
+                )
+            )
+            if person["voice_state"] == "active":
+                details.append(
+                    block(
+                        "to_do",
+                        "声の登録の取り消しを依頼する",
+                        control={"kind": "revoke_voice", "person_id": person["id"]},
+                    )
+                )
         body = []
         question = next(
             (
@@ -749,8 +1058,10 @@ class SimpleMemoryUI:
                 children=details or [block("paragraph", "まだ情報はありません。")],
             )
         )
-        self._sync(page["id"], body, origins=origins)
+        self._remove_old_hint(page["id"], origins)
+        self._sync(page["id"], body, origins=origins, profile_person=person["id"])
 
+    @ui_locked
     def project_term(self, rule, page):
         origins = (rule["source"]["recording_id"],) if rule.get("source") else ()
         detail = [

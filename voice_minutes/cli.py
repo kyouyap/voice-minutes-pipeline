@@ -264,6 +264,7 @@ def main(argv=None):
     setup = commands.add_parser("setup")
     setup.add_argument("--root-page-id")
     commands.add_parser("status")
+    commands.add_parser("ui")
     seed = commands.add_parser("seed")
     seed.add_argument("ids", nargs="+")
     evaluation = commands.add_parser("evaluate")
@@ -494,6 +495,10 @@ def memory_command(cfg, args):
                     "bootstrap", "root", {"id": root["id"], "url": root.get("url")}
                 )
             result = notion.bootstrap(cfg.memory_parent_page_id)
+        elif args.memory_command == "ui":
+            if not cfg.cloud_enabled:
+                raise ValueError("memory_ui_requires_cloud_authorization")
+            result = notion.install_ui()
         elif args.memory_command == "seed":
             selected = []
             for prefix in args.ids:
@@ -533,6 +538,7 @@ def memory_command(cfg, args):
                 k: (store.mapping("bootstrap", k) or {}).get("url")
                 for k in ("root", "pending", "people", "terms")
             }
+            result["ui"] = store.mapping("ui", "enabled")
             result["seed_jobs"] = [
                 {"recording_id": r["local_key"], **json.loads(r["data"])}
                 for r in state.db.execute(

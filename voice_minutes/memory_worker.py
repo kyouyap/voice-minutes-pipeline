@@ -468,6 +468,8 @@ class MemoryWorker:
             )
         for row in getattr(self.notion, "requests", []):
             self._receive_request(row)
+        if refresh := getattr(self.notion, "refresh_ui", None):
+            refresh()
 
     def _refresh_person_choice(self, question, name):
         value = {
@@ -1131,7 +1133,10 @@ class MemoryWorker:
                         logging.warning(
                             "memory_feedback_poll_failed class=%s", type(error).__name__
                         )
-                    self._poll_stop.wait(min(self.cfg.memory_poll_seconds, 30))
+                    ui_ready = (store.mapping("ui", "enabled") or {}).get("ready")
+                    self._poll_stop.wait(
+                        5 if ui_ready else min(self.cfg.memory_poll_seconds, 30)
+                    )
             finally:
                 state.close()
 

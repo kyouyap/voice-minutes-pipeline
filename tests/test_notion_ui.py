@@ -4,7 +4,6 @@ import copy
 import dataclasses
 import io
 import json
-import sqlite3
 import tempfile
 import unittest
 import urllib.parse
@@ -16,7 +15,8 @@ from voice_minutes.integrations import NotionClient, rich
 from voice_minutes.memory_store import MemoryStore
 from voice_minutes.memory_types import SourceRef
 from voice_minutes.notion_memory import NotionMemory
-from voice_minutes.pipeline import Config, Uncertain
+from voice_minutes.pipeline import Config, State, Uncertain, Retryable
+from voice_minutes.memory_worker import MemoryWorker
 
 try:
     from voice_minutes.notion_ui import SimpleMemoryUI
@@ -54,7 +54,7 @@ class UIHTTP(legacy.MemoryHTTP):
             result.append(node)
         return result
 
-    def edit(self, bid, body):
+    def edit(self, bid, body, editor="human"):
         node = self.blocks[bid]
         if "archived" in body or "in_trash" in body:
             node["archived"] = body.get("archived", body.get("in_trash"))
@@ -65,6 +65,7 @@ class UIHTTP(legacy.MemoryHTTP):
         while parent.get("type") == "block_id":
             parent = self.blocks[parent["block_id"]].get("parent", {})
         if parent.get("page_id") in self.pages:
+            self.pages[parent["page_id"]]["last_edited_by"] = {"id": editor}
             self.pages[parent["page_id"]]["last_edited_time"] = (
                 f"2026-10-25T02:{self.counter // 60 % 60:02}:{self.counter % 60:02}.000Z"
             )
@@ -85,7 +86,7 @@ class UIHTTP(legacy.MemoryHTTP):
             and method == "PATCH"
             and not path.endswith("/children")
         ):
-            self.edit(path.split("/")[1], body)
+            self.edit(path.split("/")[1], body, editor="integration")
             result = copy.deepcopy(self.blocks[path.split("/")[1]])
         elif (
             path.startswith("blocks/")
@@ -170,8 +171,9 @@ class NotionUITests(unittest.TestCase):
             path / "logs",
             data_source_id="conversation-source",
         )
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
+        self.state = State(path / "state.sqlite3")
+        self.addCleanup(self.state.close)
+        self.db = self.state.db
         self.store = MemoryStore(self.db, scope="normal")
         self.http = UIHTTP()
         self.client = NotionClient(self.cfg, "test-token", self.http)
@@ -268,6 +270,34 @@ class NotionUITests(unittest.TestCase):
         ui.refresh()
         self.assertNotEqual(self.frame(setup["check_id"]).get("question_id"), qid)
         self.assertEqual(ui.poll_answers(), [])
+
+    def test_gallery_is_created_at_start_without_changing_the_existing_view_type(self):
+        people = self.store.mapping("bootstrap", "people")["id"]
+        original = next(
+            v for v in self.http.views.values() if v["database_id"] == people
+        )
+        self.ui().install()
+        self.assertEqual(
+            self.http.views[original["id"]]["configuration"]["type"], "table"
+        )
+        galleries = [
+            v
+            for v in self.http.views.values()
+            if v.get("database_id") == people and v.get("name") == "人物"
+        ]
+        self.assertEqual(len(galleries), 1)
+        self.assertEqual(galleries[0].get("position"), {"type": "start"})
+        self.ui().install()
+        self.assertEqual(
+            len(
+                [
+                    v
+                    for v in self.http.views.values()
+                    if v.get("database_id") == people and v.get("name") == "人物"
+                ]
+            ),
+            1,
+        )
 
     def test_new_name_is_used_only_for_explicit_new_person_action(self):
         self.question()
@@ -392,7 +422,39 @@ class NotionUITests(unittest.TestCase):
         ui.poll_answers()
         before = len(self.http.requests)
         self.assertEqual(ui.poll_answers(), [])
-        self.assertLessEqual(len(self.http.requests) - before, 4)
+        self.assertLessEqual(len(self.http.requests) - before, 8)
+
+    def test_check_on_the_current_page_is_detected_within_the_same_timestamp_minute(
+        self,
+    ):
+        qid = self.question()
+        ui = self.ui()
+        setup = ui.install()
+        ui.poll_answers()
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "answer")
+        self.http.pages[setup["check_id"]]["last_edited_time"] = frame["projected_edit"]
+        self.http.pages[setup["check_id"]].pop("last_edited_by", None)
+        self.assertEqual([s.question_id for s in ui.poll_answers()], [qid])
+
+    def test_history_changes_with_the_same_minute_and_editor_are_not_lost(self):
+        from datetime import datetime
+
+        qid = self.question()
+        ui = self.ui()
+        ui.install()
+        row = self.store.mapping("question", qid)["id"]
+        frame = self.frame(row)
+        self.http.pages[row]["last_edited_by"] = {"id": "human"}
+        stamp = self.http.pages[row]["last_edited_time"]
+        with patch(
+            "voice_minutes.notion_ui.time.time",
+            return_value=datetime.fromisoformat(stamp).timestamp() + 30,
+        ):
+            self.assertEqual(ui.poll_answers(), [])
+            self.check(frame, "answer")
+            self.http.pages[row]["last_edited_time"] = stamp
+            self.assertEqual([s.question_id for s in ui.poll_answers()], [qid])
 
     def test_a_changed_displayed_quote_is_not_confirmed_as_original_audio(self):
         self.question()
@@ -417,3 +479,266 @@ class NotionUITests(unittest.TestCase):
         self.check(self.frame(row_b), "hold")
         ui.poll_answers()
         self.assertIn(first, [a.question_id for a in ui.poll_answers()])
+
+    def test_adapter_does_not_install_ui_until_explicitly_requested(self):
+        self.question()
+        before = len(self.http.requests)
+        self.memory.refresh_ui()
+        self.assertEqual(len(self.http.requests), before)
+        self.assertIsNone(self.store.mapping("ui", "enabled"))
+
+    def test_history_view_stays_compact_after_bootstrap_is_repeated(self):
+        self.memory.install_ui()
+        self.memory.bootstrap("parent")
+        table = self.store.mapping("bootstrap", "pending")
+        view = next(
+            v for v in self.http.views.values() if v["database_id"] == table["id"]
+        )
+        props = self.http.sources[table["data_source_id"]]["properties"]
+        ids = {p["id"]: name for name, p in props.items()}
+        shown = {
+            ids[p["property_id"]]
+            for p in view["configuration"]["properties"]
+            if p.get("visible", True)
+        }
+        self.assertEqual(shown, {"確認内容", "状態", "対象の会話"})
+
+    def test_managed_block_removal_uses_the_current_notion_api_field(self):
+        self.question()
+        self.ui().install()
+        removals = [
+            body
+            for method, path, body in self.http.requests
+            if method == "PATCH"
+            and path.startswith("blocks/")
+            and (body.get("archived") or body.get("in_trash"))
+        ]
+        self.assertTrue(removals)
+        self.assertTrue(all(body == {"in_trash": True} for body in removals))
+
+    def test_worker_consumes_choice_and_advances_without_repeating_answer(self):
+        first, second = self.question("a"), self.question("b")
+        owner = self.store.ensure_owner("緒方")
+        setup = self.memory.install_ui()
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "person", person_id=owner)
+        cfg = dataclasses.replace(self.cfg, cloud_enabled=True)
+        worker = MemoryWorker(cfg, self.state, object(), object(), self.memory)
+        worker.poll_feedback(1000)
+        self.assertEqual(
+            self.store.decisions("recording-a", "asr")[0]["person_id"], owner
+        )
+        self.assertEqual(self.frame(setup["check_id"])["question_id"], second)
+        row = self.http.pages[self.store.mapping("question", first)["id"]]
+        self.assertEqual(row["properties"]["状態"]["select"]["name"], "回答受付")
+        self.assertEqual(legacy.content(row["properties"]["回答"]["rich_text"]), "緒方")
+        worker.poll_feedback(1001)
+        self.assertEqual(len(self.store.feedback_history(first)), 1)
+
+    def test_a_held_question_can_be_reopened_from_history(self):
+        qid = self.question()
+        owner = self.store.ensure_owner("緒方")
+        ui = self.ui()
+        setup = ui.install()
+        self.check(self.frame(setup["check_id"]), "hold")
+        self.store.accept_feedback(ui.poll_answers()[0])
+        ui.refresh()
+        row = self.store.mapping("question", qid)["id"]
+        frame = self.frame(row)
+        self.assertTrue(
+            all(
+                not self.http.blocks[a["id"]]["to_do"]["checked"]
+                for a in frame["controls"]
+            )
+        )
+        self.check(frame, "person", person_id=owner)
+        self.store.accept_feedback(ui.poll_answers()[0])
+        self.assertEqual(len(self.store.feedback_history(qid)), 2)
+        self.assertEqual(self.store.get_question(qid)["state"], "accepted")
+
+    def test_held_links_also_work_for_rows_projected_before_the_ui_upgrade(self):
+        qid = self.question()
+        ui = self.ui()
+        setup = ui.install()
+        mapping = self.store.mapping("question", qid)
+        mapping.pop("url", None)
+        self.store.map("question", qid, mapping)
+        self.check(self.frame(setup["check_id"]), "hold")
+        self.store.accept_feedback(ui.poll_answers()[0])
+        ui.refresh()
+        tree = ui._tree(ui._children(setup["check_id"]), ())
+        content = json.dumps(tree, ensure_ascii=False)
+        self.assertIn(
+            "https://www.notion.so/" + mapping["id"].replace("-", ""), content
+        )
+
+    def test_profile_details_preserve_fact_labels_period_and_rejection(self):
+        qid = self.question()
+        owner = self.store.ensure_owner("緒方")
+        fact_id = self.store.add_fact(
+            owner,
+            {
+                "attribute": "situation",
+                "value": "以前の仕事",
+                "state": "candidate",
+                "valid_from": "2025-01",
+                "valid_to": "2025-12",
+                "quote": "その頃は別の仕事でした",
+                "source": self.store.get_question(qid)["source"],
+            },
+        )
+        self.db.execute(
+            "UPDATE memory_facts SET data=json_set(data, '$.state', 'rejected') WHERE id=?",
+            (fact_id,),
+        )
+        self.memory.install_ui()
+        page = self.store.mapping("person", owner)["id"]
+        ui = self.ui()
+        content = json.dumps(ui._tree(ui._children(page), ()), ensure_ascii=False)
+        for value in ("状況：以前の仕事（不採用）", "2025-01", "2025-12"):
+            self.assertIn(value, content)
+
+    def test_migration_reentry_keeps_existing_question_and_control_ids(self):
+        qid = self.question()
+        ui = self.ui()
+        setup = ui.install()
+        row_id = self.store.mapping("question", qid)["id"]
+        frame = self.frame(setup["check_id"])
+        action = self.check(frame, "answer")
+        resumed = SimpleMemoryUI(
+            NotionMemory(self.client, MemoryStore(self.db, scope="normal"))
+        )
+        resumed.install()
+        self.assertEqual(self.store.mapping("question", qid)["id"], row_id)
+        self.assertTrue(self.http.blocks[action["id"]]["to_do"]["checked"])
+        self.assertEqual(self.frame(setup["check_id"])["controls"], frame["controls"])
+
+    def test_privacy_change_at_the_final_ui_boundary_stops_projection(self):
+        qid = self.question()
+        ui = self.ui()
+        ui.install()
+        q = {
+            k: v
+            for k, v in self.store.get_question(qid).items()
+            if k not in ("id", "version", "state")
+        }
+        q["reason"] = "新しい根拠"
+        self.store.freeze_question(q)
+        self.memory.before_egress = lambda: self.db.execute(
+            "INSERT OR IGNORE INTO private_intents VALUES(?)", ("recording-a",)
+        )
+        with self.assertRaises(Retryable):
+            ui.refresh()
+
+    def test_person_page_keeps_profile_details_out_of_the_initial_properties(self):
+        self.question()
+        owner = self.store.ensure_owner("緒方")
+        self.memory.install_ui()
+        self.memory.project_people_and_terms()
+        page = self.store.mapping("person", owner)["id"]
+        props = self.http.pages[page]["properties"]
+        self.assertEqual(legacy.content(props["プロフィール"]["rich_text"]), "")
+        frame = self.frame(page)
+        self.assertIsNotNone(frame)
+        body = [self.http.blocks[bid] for bid in frame["top_ids"]]
+        self.assertTrue(any(n["type"] == "toggle" for n in body))
+
+    def test_profile_name_edit_creates_a_bound_confirmation_without_manual_metadata(
+        self,
+    ):
+        self.question()
+        owner = self.store.ensure_owner("緒方")
+        self.memory.install_ui()
+        page = self.store.mapping("person", owner)["id"]
+        frame = self.frame(page)
+        self.http.edit(
+            frame["fields"]["profile_name"], {"paragraph": {"rich_text": rich("佐藤")}}
+        )
+        self.check(frame, "rename")
+        self.memory.poll_answers(1000)
+        proposals = [q for q in self.store.questions() if q["kind"] == "profile_name"]
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual(proposals[0]["person_id"], owner)
+        self.assertEqual(proposals[0]["new_name"], "佐藤")
+        self.assertEqual(
+            next(p for p in self.store.people() if p["id"] == owner)["name"], "緒方"
+        )
+        self.memory.poll_answers(1001)
+        self.assertEqual(
+            len([q for q in self.store.questions() if q["kind"] == "profile_name"]), 1
+        )
+
+    def test_same_named_roster_replacement_rebinds_to_the_current_person_id(self):
+        self.question()
+        for pid in ("old-id",):
+            self.db.execute(
+                "INSERT INTO memory_people VALUES(?,?,?,NULL)",
+                (
+                    "normal",
+                    pid,
+                    json.dumps(
+                        {
+                            "name": "田中",
+                            "aliases": [],
+                            "identity_state": "confirmed",
+                            "voice_state": "unregistered",
+                        }
+                    ),
+                ),
+            )
+        ui = self.ui()
+        setup = ui.install()
+        self.db.execute("DELETE FROM memory_people WHERE id=?", ("old-id",))
+        self.db.execute(
+            "INSERT INTO memory_people VALUES(?,?,?,NULL)",
+            (
+                "normal",
+                "new-id",
+                json.dumps(
+                    {
+                        "name": "田中",
+                        "aliases": [],
+                        "identity_state": "confirmed",
+                        "voice_state": "unregistered",
+                    }
+                ),
+            ),
+        )
+        ui.refresh()
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "person", person_id="new-id")
+        self.assertEqual(ui.poll_answers()[0].person_id, "new-id")
+
+    def test_word_candidate_can_be_chosen_without_typing_it_again(self):
+        self.store.index_recording(
+            "word-record",
+            "word-asr",
+            [
+                {
+                    "id": "S1",
+                    "text": "この機能の使用を確認します。",
+                    "start": 0,
+                    "end": 15,
+                }
+            ],
+        )
+        self.store.freeze_question(
+            {
+                "key": "word",
+                "kind": "word",
+                "source": {
+                    "recording_id": "word-record",
+                    "asr_hash": "word-asr",
+                    "source_ids": ["S1"],
+                },
+                "rule": {"before": "使用", "conditions": {}},
+                "candidates": ["仕様"],
+                "representatives": [
+                    {"source_id": "S1", "text": "この機能の使用を確認します。"}
+                ],
+            }
+        )
+        ui = self.ui()
+        setup = ui.install()
+        self.check(self.frame(setup["check_id"]), "answer", answer="仕様")
+        self.assertEqual(ui.poll_answers()[0].answer, "仕様")
