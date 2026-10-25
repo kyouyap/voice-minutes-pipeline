@@ -1,0 +1,419 @@
+"""Native UI actions exercise the real client, source-bound store and HTTP boundary."""
+
+import copy
+import dataclasses
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest.mock import patch
+
+import test_notion_memory as legacy
+from voice_minutes.integrations import NotionClient, rich
+from voice_minutes.memory_store import MemoryStore
+from voice_minutes.memory_types import SourceRef
+from voice_minutes.notion_memory import NotionMemory
+from voice_minutes.pipeline import Config, Uncertain
+
+try:
+    from voice_minutes.notion_ui import SimpleMemoryUI
+except ImportError:
+    SimpleMemoryUI = None
+
+
+class UIHTTP(legacy.MemoryHTTP):
+    def __init__(self):
+        super().__init__()
+        self.blocks = {}
+        self.counter = 0
+        self.lose_append = False
+
+    def add(self, parent, values):
+        result = []
+        for value in values:
+            node = copy.deepcopy(value)
+            self.counter += 1
+            node.update(
+                id=f"block-{self.counter}",
+                created_by={"id": "integration"},
+                archived=False,
+            )
+            node["parent"] = {
+                "type": "page_id" if parent in self.pages else "block_id",
+                "page_id" if parent in self.pages else "block_id": parent,
+            }
+            children = node[node["type"]].pop("children", [])
+            node["has_children"] = bool(children)
+            self.blocks[node["id"]] = node
+            self.children.setdefault(parent, []).append(node)
+            if children:
+                self.add(node["id"], children)
+            result.append(node)
+        return result
+
+    def edit(self, bid, body):
+        node = self.blocks[bid]
+        if "archived" in body or "in_trash" in body:
+            node["archived"] = body.get("archived", body.get("in_trash"))
+        if node["type"] in body:
+            node[node["type"]].update(copy.deepcopy(body[node["type"]]))
+        self.counter += 1
+        parent = node.get("parent", {})
+        while parent.get("type") == "block_id":
+            parent = self.blocks[parent["block_id"]].get("parent", {})
+        if parent.get("page_id") in self.pages:
+            self.pages[parent["page_id"]]["last_edited_time"] = (
+                f"2026-10-25T02:{self.counter // 60 % 60:02}:{self.counter % 60:02}.000Z"
+            )
+
+    def __call__(self, req, timeout):
+        url = urllib.parse.urlparse(req.full_url)
+        path = url.path.removeprefix("/v1/")
+        method = req.get_method()
+        body = json.loads(req.data) if req.data else None
+        if (
+            path.startswith("blocks/")
+            and method == "GET"
+            and not path.endswith("/children")
+        ):
+            result = copy.deepcopy(self.blocks[path.split("/")[1]])
+        elif (
+            path.startswith("blocks/")
+            and method == "PATCH"
+            and not path.endswith("/children")
+        ):
+            self.edit(path.split("/")[1], body)
+            result = copy.deepcopy(self.blocks[path.split("/")[1]])
+        elif (
+            path.startswith("blocks/")
+            and path.endswith("/children")
+            and method == "PATCH"
+        ):
+            result = {"results": self.add(path.split("/")[1], body["children"])}
+            if self.lose_append:
+                self.lose_append = False
+                raise TimeoutError()
+        elif (
+            path.startswith("blocks/")
+            and path.endswith("/children")
+            and method == "GET"
+        ):
+            parent = path.split("/")[1]
+            nodes = [n for n in self.children.get(parent, []) if not n.get("archived")]
+            start = int(urllib.parse.parse_qs(url.query).get("start_cursor", [0])[0])
+            result = {
+                "results": copy.deepcopy(nodes[start : start + 100]),
+                "has_more": len(nodes) > start + 100,
+                "next_cursor": str(start + 100) if len(nodes) > start + 100 else None,
+            }
+        elif (
+            path.startswith("data_sources/")
+            and method == "POST"
+            and body.get("filter", {}).get("timestamp") == "last_edited_time"
+        ):
+            sid = path.split("/")[1]
+            floor = body["filter"]["last_edited_time"]["on_or_after"]
+            rows = [
+                copy.deepcopy(self.pages[p])
+                for p in self.rows.get(sid, [])
+                if self.pages[p].get("last_edited_time", "") >= floor
+            ]
+            start = int(body.get("start_cursor", "0"))
+            result = {
+                "results": rows[start : start + 100],
+                "has_more": len(rows) > start + 100,
+                "next_cursor": str(start + 100) if len(rows) > start + 100 else None,
+            }
+        elif path.startswith("databases/") and method == "PATCH":
+            did = path.split("/")[1]
+            obj = self.databases[did]
+            old = obj["parent"]["page_id"]
+            new = body.get("parent", obj["parent"])["page_id"]
+            node = next(n for n in self.children[old] if n["id"] == did)
+            if new != old:
+                self.children[old].remove(node)
+                self.children.setdefault(new, []).append(node)
+            if "title" in body:
+                node["child_database"]["title"] = legacy.content(body["title"])
+            obj.update(copy.deepcopy(body))
+            result = copy.deepcopy(obj)
+        elif path == "views" and method == "POST":
+            vid = "view-" + str(len(self.views))
+            result = {"id": vid, "object": "view", **copy.deepcopy(body)}
+            self.views[vid] = result
+        else:
+            result = super().__call__(req, timeout)
+            if method == "POST" and path == "pages":
+                page = json.loads(result.getvalue())
+                pid = page["id"]
+                raw = self.children.pop(pid, [])
+                for node in raw:
+                    node.pop("id", None)
+                self.add(pid, raw)
+                result.seek(0)
+            return result
+        self.requests.append((method, path, body))
+        return io.BytesIO(json.dumps(result, ensure_ascii=False).encode())
+
+
+class NotionUITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        path = Path(self.tmp.name)
+        self.cfg = Config(
+            path / "inbox",
+            path / "data",
+            path / "logs",
+            data_source_id="conversation-source",
+        )
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.store = MemoryStore(self.db, scope="normal")
+        self.http = UIHTTP()
+        self.client = NotionClient(self.cfg, "test-token", self.http)
+        self.memory = NotionMemory(self.client, self.store)
+        self.sleep = patch("voice_minutes.integrations.time.sleep", return_value=None)
+        self.sleep.start()
+        self.addCleanup(self.sleep.stop)
+        self.memory.bootstrap("parent")
+
+    def question(self, key="a"):
+        rid = "recording-" + key
+        self.store.index_recording(
+            rid,
+            "asr",
+            [{"id": "S1", "text": "働きながら仕事を探したい。", "start": 0, "end": 15}],
+        )
+        source = SourceRef(rid, "asr", ("S1",))
+        pid = self.store.put_person_candidate(
+            source, {"track_id": key, "display_name": "会話の相手"}
+        )
+        return self.store.freeze_question(
+            {
+                "key": key,
+                "kind": "person",
+                "source": dataclasses.asdict(source),
+                "person_id": pid,
+                "suggested_name": "兄",
+                "representatives": [
+                    {
+                        "source_id": "S1",
+                        "text": "働きながら仕事を探したい。",
+                        "context_before": "これから仕事はどうする？",
+                    }
+                ],
+            }
+        )
+
+    def ui(self):
+        self.assertIsNotNone(SimpleMemoryUI, "native focused UI is missing")
+        return SimpleMemoryUI(self.memory)
+
+    def frame(self, page):
+        return self.store.mapping("ui_frame", page)
+
+    def check(self, frame, kind, **match):
+        action = next(
+            a
+            for a in frame["controls"]
+            if a["kind"] == kind and all(a.get(k) == v for k, v in match.items())
+        )
+        self.http.edit(action["id"], {"to_do": {"checked": True}})
+        return action
+
+    def test_home_has_three_destinations_and_preserves_database_ids(self):
+        tables = {
+            k: self.store.mapping("bootstrap", k)["id"]
+            for k in ("people", "terms", "pending")
+        }
+        self.question()
+        ui = self.ui()
+        result = ui.install()
+        root = self.store.mapping("bootstrap", "root")["id"]
+        nodes = [n for n in self.http.children[root] if not n.get("archived")]
+        destinations = [
+            n[n["type"]]["title"]
+            for n in nodes
+            if n["type"] in ("child_database", "child_page")
+        ]
+        self.assertEqual(destinations, ["確認する", "人物", "用語"])
+        self.assertEqual(
+            {k: self.store.mapping("bootstrap", k)["id"] for k in tables}, tables
+        )
+        self.assertEqual(
+            self.http.databases[tables["pending"]]["parent"]["page_id"],
+            result["check_id"],
+        )
+        self.assertEqual(
+            self.frame(result["check_id"])["question_id"],
+            self.store.questions()[0]["id"],
+        )
+
+    def test_registered_person_choice_uses_id_without_name_entry(self):
+        qid = self.question()
+        owner = self.store.ensure_owner("緒方")
+        ui = self.ui()
+        setup = ui.install()
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "person", person_id=owner)
+        answers = ui.poll_answers()
+        self.assertEqual(len(answers), 1)
+        self.assertEqual(answers[0].person_id, owner)
+        self.assertFalse(answers[0].new_person)
+        self.store.accept_feedback(answers[0])
+        ui.refresh()
+        self.assertNotEqual(self.frame(setup["check_id"]).get("question_id"), qid)
+        self.assertEqual(ui.poll_answers(), [])
+
+    def test_new_name_is_used_only_for_explicit_new_person_action(self):
+        self.question()
+        self.store.ensure_owner("緒方")
+        ui = self.ui()
+        setup = ui.install()
+        frame = self.frame(setup["check_id"])
+        name_id = frame["fields"]["new_name"]
+        self.http.edit(name_id, {"paragraph": {"rich_text": rich("田中さん")}})
+        self.assertEqual(ui.poll_answers(), [])
+        self.check(frame, "new_person")
+        answers = ui.poll_answers()
+        self.assertTrue(answers[0].new_person)
+        self.assertEqual(answers[0].answer, "田中さん")
+
+    def test_multiple_choices_are_not_arbitrarily_accepted(self):
+        self.question()
+        owner = self.store.ensure_owner("緒方")
+        ui = self.ui()
+        setup = ui.install()
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "person", person_id=owner)
+        self.check(frame, "hold")
+        self.assertEqual(ui.poll_answers(), [])
+        self.assertEqual(
+            self.store.feedback_history(self.store.questions()[0]["id"]), []
+        )
+
+    def test_refresh_preserves_a_checked_answer_until_it_is_consumed(self):
+        self.question()
+        ui = self.ui()
+        setup = ui.install()
+        original = self.frame(setup["check_id"])
+        action = self.check(original, "answer")
+        ui.refresh()
+        self.assertTrue(self.http.blocks[action["id"]]["to_do"]["checked"])
+        self.assertEqual(
+            self.frame(setup["check_id"])["controls"], original["controls"]
+        )
+
+    def test_stale_question_version_does_not_apply_to_revised_source(self):
+        qid = self.question()
+        ui = self.ui()
+        setup = ui.install()
+        old = self.frame(setup["check_id"])
+        self.check(old, "answer")
+        q = {
+            k: v
+            for k, v in self.store.get_question(qid).items()
+            if k not in ("id", "version", "state")
+        }
+        q["conditions"] = {"contains": "changed"}
+        self.store.freeze_question(q)
+        self.assertEqual(ui.poll_answers(), [])
+
+    def test_missing_or_edited_action_is_not_treated_as_confirmation(self):
+        self.question()
+        ui = self.ui()
+        setup = ui.install()
+        frame = self.frame(setup["check_id"])
+        action = self.check(frame, "answer")
+        self.http.edit(action["id"], {"to_do": {"rich_text": rich("別の内容に変更")}})
+        self.assertEqual(ui.poll_answers(), [])
+
+    def test_lost_append_recovers_existing_blocks_without_duplicate_actions(self):
+        self.question()
+        ui = self.ui()
+        self.http.lose_append = True
+        with self.assertRaises(Uncertain):
+            ui.install()
+        ui.install()
+        setup = self.store.mapping("ui", "enabled")
+        frame = self.frame(setup["check_id"])
+        nodes = [
+            n for n in self.http.children[setup["check_id"]] if not n.get("archived")
+        ]
+        self.assertEqual(sum(n["type"] == "quote" for n in nodes), 1)
+        self.assertEqual(
+            len({a["id"] for a in frame["controls"]}), len(frame["controls"])
+        )
+
+    def test_only_one_pending_question_is_shown_and_user_content_is_preserved(self):
+        first, second = self.question("a"), self.question("b")
+        ui = self.ui()
+        setup = ui.install()
+        self.http.add(
+            setup["check_id"],
+            [
+                {
+                    "object": "block",
+                    "type": "paragraph",
+                    "paragraph": {"rich_text": rich("自分で書いたメモ")},
+                }
+            ],
+        )
+        frame = self.frame(setup["check_id"])
+        self.assertEqual(frame["question_id"], first)
+        snapshot = ui.poll_answers()
+        self.assertEqual(snapshot, [])
+        self.check(frame, "answer")
+        self.store.accept_feedback(ui.poll_answers()[0])
+        ui.refresh()
+        self.assertEqual(self.frame(setup["check_id"])["question_id"], second)
+        visible = [
+            n for n in self.http.children[setup["check_id"]] if not n.get("archived")
+        ]
+        self.assertEqual(sum(n["type"] == "quote" for n in visible), 1)
+        self.assertIn(
+            "自分で書いたメモ",
+            [
+                legacy.content(n["paragraph"]["rich_text"])
+                for n in visible
+                if n["type"] == "paragraph"
+            ],
+        )
+
+    def test_idle_poll_does_not_reread_every_action_on_every_question(self):
+        for key in ("a", "b", "c"):
+            self.question(key)
+        ui = self.ui()
+        ui.install()
+        ui.poll_answers()
+        before = len(self.http.requests)
+        self.assertEqual(ui.poll_answers(), [])
+        self.assertLessEqual(len(self.http.requests) - before, 4)
+
+    def test_a_changed_displayed_quote_is_not_confirmed_as_original_audio(self):
+        self.question()
+        ui = self.ui()
+        setup = ui.install()
+        frame = self.frame(setup["check_id"])
+        anchor = next(a for a in frame["anchors"] if a["type"] == "quote")
+        self.http.edit(
+            anchor["id"], {"quote": {"rich_text": rich("表示を別の発言に変更")}}
+        )
+        self.check(frame, "answer")
+        self.assertEqual(ui.poll_answers(), [])
+
+    def test_unconsumed_history_answer_survives_a_newer_cursor(self):
+        first, second = self.question("a"), self.question("b")
+        ui = self.ui()
+        ui.install()
+        row_a = self.store.mapping("question", first)["id"]
+        row_b = self.store.mapping("question", second)["id"]
+        self.check(self.frame(row_a), "answer")
+        self.assertIn(first, [a.question_id for a in ui.poll_answers()])
+        self.check(self.frame(row_b), "hold")
+        ui.poll_answers()
+        self.assertIn(first, [a.question_id for a in ui.poll_answers()])
