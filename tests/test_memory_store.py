@@ -1,0 +1,129 @@
+import dataclasses
+import sqlite3
+import unittest
+
+from voice_minutes.memory_types import FeedbackSnapshot, SourceRef
+try:
+    from voice_minutes.memory_store import MemoryStore
+except ImportError:
+    MemoryStore = None
+
+
+class MemoryStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+
+    def store(self, scope='normal'):
+        self.assertIsNotNone(MemoryStore, 'scoped memory store is missing')
+        return MemoryStore(self.db, scope=scope)
+
+    def question(self, store, *, analysis='analysis-a', conditions=None):
+        store.index_recording('recording-a', 'asr-a', [{'id':'S000001','text':'来月から仕事を変えたい。',
+            'start':0,'end':12,'time_start':2.,'time_end':8.}], analysis_hash=analysis)
+        person = store.put_person_candidate(SourceRef('recording-a','asr-a',('S000001',)),
+                                            {'track_id':'track-a','display_name':'会話の相手'})
+        return store.freeze_question({'key':'person:recording-a:track-a','kind':'person',
+            'source':dataclasses.asdict(SourceRef('recording-a','asr-a',('S000001',))),
+            'analysis_hash':analysis,'conditions':conditions or {},'person_id':person,
+            'representatives':[{'source_id':'S000001','text':'来月から仕事を変えたい。'}]})
+
+    def feedback(self, store, qid, answer='兄', **kwargs):
+        question = store.get_question(qid)
+        return FeedbackSnapshot(qid, question['version'], answer, apply=True, **kwargs)
+
+    def test_answer_repoll_is_idempotent_and_changed_answer_has_new_version(self):
+        store=self.store(); qid=self.question(store)
+        first=store.accept_feedback(self.feedback(store,qid))
+        again=store.accept_feedback(self.feedback(store,qid))
+        self.assertEqual(first['feedback_id'],again['feedback_id'])
+        self.assertEqual(len(store.pending_outbox(100)),1)
+        changed=store.accept_feedback(self.feedback(store,qid,'友人'))
+        self.assertNotEqual(first['feedback_id'],changed['feedback_id'])
+        self.assertEqual(len(store.feedback_history(qid)),2)
+        self.assertEqual(len(store.revision_jobs()),1)  # older queued revision superseded
+
+    def test_old_analysis_or_conditions_are_not_applied_to_new_representatives(self):
+        for change in ('analysis','conditions'):
+            with self.subTest(change=change):
+                store=self.store(); qid=self.question(store)
+                old=self.feedback(store,qid)
+                self.question(store,analysis='analysis-b' if change=='analysis' else 'analysis-a',
+                              conditions={'company':'changed'} if change=='conditions' else {})
+                result=store.accept_feedback(old)
+                self.assertEqual(result['state'],'reconfirm')
+                self.assertEqual(store.pending_outbox(100),[])
+                self.db.executescript('DELETE FROM memory_questions; DELETE FROM memory_question_versions;')
+
+    def test_scopes_never_leak_people_rules_or_source_excerpts(self):
+        normal=self.store(); local=self.store('local')
+        qid=self.question(local); local.accept_feedback(self.feedback(local,qid,'秘密の相手'))
+        local.put_rule({'id':'secret-rule','before':'内緒','after':'秘密','confirmed':True,'conditions':{}})
+        self.assertEqual(normal.people(),[])
+        self.assertEqual(normal.rules(),[])
+        self.assertEqual(normal.search_sources('仕事'),[])
+        self.assertIsNone(normal.get_question(qid))
+        with self.assertRaises(ValueError):
+            normal.freeze_question({'key':'leak','kind':'person','source':{'recording_id':'recording-a',
+                'asr_hash':'asr-a','source_ids':['S000001']},'person_id':local.people()[0]['id']})
+
+    def test_answer_and_knowledge_roll_back_if_outbox_write_fails(self):
+        store=self.store(); qid=self.question(store)
+        self.db.execute("CREATE TRIGGER fail_outbox BEFORE INSERT ON memory_outbox BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.accept_feedback(self.feedback(store,qid))
+        self.assertEqual(store.feedback_history(qid),[])
+        self.assertNotEqual(store.people()[0]['name'],'兄')
+        self.assertEqual(store.revision_jobs(),[])
+
+    def test_revoke_schedules_automatic_dependencies_but_keeps_manual_identity(self):
+        store=self.store(); self.question(store)
+        store.save_decision('recording-a','asr-a','S000001',{'person_id':'a','state':'confirmed'},('voice:1',))
+        store.index_recording('recording-b','asr-b',[{'id':'S000001','text':'別の録音','start':0,'end':4}])
+        store.save_decision('recording-b','asr-b','S000001',{'person_id':'a','state':'matched'},('voice:1',))
+        self.assertEqual(store.invalidate('voice:1'),['recording-b'])
+        self.assertEqual(store.decisions('recording-a','asr-a')[0]['state'],'confirmed')
+        self.assertEqual(store.decisions('recording-b','asr-b'),[])
+        self.assertEqual(store.revision_jobs()[0]['recording_id'],'recording-b')
+
+    def test_owner_has_known_spelling_without_an_assumed_voice(self):
+        store=self.store(); a=store.ensure_owner('緒方'); b=store.ensure_owner('緒方')
+        self.assertEqual(a,b)
+        self.assertEqual(store.people()[0]['name'],'緒方')
+        self.assertEqual(store.people()[0]['voice_state'],'unregistered')
+
+    def test_a_human_identity_does_not_confirm_inferred_biography(self):
+        store=self.store(); qid=self.question(store)
+        person=store.people()[0]['id']
+        store.add_fact(person,{'attribute':'company','value':'ある会社','valid_from':'2026-01',
+            'source':{'recording_id':'recording-a','asr_hash':'asr-a','source_ids':['S000001']},'state':'candidate'})
+        store.accept_feedback(self.feedback(store,qid))
+        self.assertEqual(store.people()[0]['facts'][0]['state'],'candidate')
+        self.assertEqual(store.people()[0]['identity_state'],'confirmed')
+
+    def test_held_question_does_not_reappear_without_new_evidence(self):
+        store=self.store(); qid=self.question(store)
+        result=store.accept_feedback(self.feedback(store,qid,'保留'))
+        self.assertEqual(result['state'],'held')
+        self.assertEqual(self.question(store),qid)
+        self.assertEqual(store.get_question(qid)['state'],'held')
+        self.assertEqual(store.pending_outbox(100),[])
+
+    def test_candidate_payload_cannot_promote_itself_to_human_confirmation(self):
+        store=self.store(); self.question(store)
+        source=SourceRef('recording-a','asr-a',('S000001',))
+        pid=store.put_person_candidate(source,{'track_id':'new-track','display_name':'候補',
+            'identity_state':'confirmed','voice_state':'active','is_owner':True})
+        person=next(p for p in store.people() if p['id']==pid)
+        self.assertEqual(person['identity_state'],'candidate')
+        self.assertEqual(person['voice_state'],'unregistered')
+        self.assertFalse(person.get('is_owner',False))
+
+    def test_late_private_intent_hides_questions_people_and_sources(self):
+        store=self.store(); qid=self.question(store)
+        self.db.execute('INSERT INTO private_intents VALUES(?)',('recording-a',))
+        self.db.commit()
+        self.assertIsNone(store.get_question(qid))
+        self.assertEqual(store.questions(),[])
+        self.assertEqual(store.people(),[])
+        self.assertEqual(store.search_sources('仕事'),[])

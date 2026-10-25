@@ -116,6 +116,8 @@ class State:
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS private_intents (id TEXT PRIMARY KEY);
         """)
+        from .memory_store import migrate
+        migrate(self.db)
         os.chmod(path, 0o600)
 
     def rows(self):
