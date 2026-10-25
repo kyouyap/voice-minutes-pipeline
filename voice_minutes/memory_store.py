@@ -322,14 +322,22 @@ class MemoryStore:
             if (q := self.get_question(row[0])) is not None
         ]
 
-    def _resolve_answer(self, question, answer, feedback_id):
+    def _resolve_answer(
+        self, question, answer, feedback_id, *, person_id=None, new_person=False
+    ):
         people = {p["id"]: p for p in self.people()}
-        explicit_new = answer in question.get("new_person_answers", {})
-        if explicit_new:
+        if person_id is not None:
+            selected = people.get(person_id)
+            if new_person or not selected or selected["identity_state"] != "confirmed":
+                raise ValueError("invalid_person_selection")
+            return person_id, selected["name"]
+        explicit_new = new_person or answer in question.get("new_person_answers", {})
+        if answer in question.get("new_person_answers", {}):
             answer = question["new_person_answers"][answer]
         owners = [p for p in people.values() if p.get("is_owner")]
         if (
-            answer
+            not explicit_new
+            and answer
             in (
                 "自分",
                 "自分です",
@@ -426,7 +434,9 @@ class MemoryStore:
             return {"state": "reconfirm"}
         history = self.feedback_history(question["id"])
         latest = history[-1] if history else None
-        if latest and latest["snapshot"] == dataclasses.asdict(snapshot):
+        if latest and dataclasses.asdict(
+            FeedbackSnapshot(**latest["snapshot"])
+        ) == dataclasses.asdict(snapshot):
             work = self.db.execute(
                 "SELECT result FROM memory_outbox WHERE scope=? AND id=?",
                 (self.scope, latest["id"]),
@@ -441,7 +451,8 @@ class MemoryStore:
             return {"state": "unanswered"}
         result = {
             "state": "held"
-            if answer in ("保留", "わからない", "分からない", "判断できない")
+            if not (snapshot.person_id or snapshot.new_person)
+            and answer in ("保留", "わからない", "分からない", "判断できない")
             else "accepted",
             "feedback_id": fid,
             "question_id": question["id"],
@@ -474,7 +485,13 @@ class MemoryStore:
                         self.invalidate("rule:" + rid)
                 payload["revoke_samples"] = list(dict.fromkeys(revoke))
                 if question["kind"] == "person":
-                    pid, name = self._resolve_answer(question, answer, fid)
+                    pid, name = self._resolve_answer(
+                        question,
+                        answer,
+                        fid,
+                        person_id=snapshot.person_id,
+                        new_person=snapshot.new_person,
+                    )
                     person = next(p for p in self.people() if p["id"] == pid)
                     person.pop("id", None)
                     person.pop("facts", None)

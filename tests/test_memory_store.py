@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import sqlite3
 import unittest
 
@@ -11,6 +12,84 @@ except ImportError:
 
 
 class MemoryStoreTests(unittest.TestCase):
+    def known_person(self, pid, name="田中"):
+        self.db.execute(
+            "INSERT INTO memory_people VALUES(?,?,?,NULL)",
+            (
+                "normal",
+                pid,
+                json.dumps(
+                    {
+                        "name": name,
+                        "aliases": [],
+                        "identity_state": "confirmed",
+                        "voice_state": "unregistered",
+                    }
+                ),
+            ),
+        )
+
+    def test_explicit_person_id_selects_one_of_same_named_people(self):
+        store = self.store()
+        qid = self.question(store)
+        self.known_person("work-tanaka")
+        self.known_person("friend-tanaka")
+        snapshot = self.feedback(store, qid, "田中", person_id="friend-tanaka")
+        first = store.accept_feedback(snapshot)
+        self.assertEqual(
+            store.accept_feedback(snapshot)["feedback_id"], first["feedback_id"]
+        )
+        self.assertEqual(
+            store.decisions("recording-a", "asr-a")[0]["person_id"], "friend-tanaka"
+        )
+        self.assertEqual(len(store.pending_outbox(100)), 1)
+        self.assertEqual(len(store.people()), 3)
+
+    def test_explicit_person_id_rejects_unconfirmed_or_unknown_person(self):
+        store = self.store()
+        qid = self.question(store)
+        candidate = store.get_question(qid)["person_id"]
+        for pid in (candidate, "missing-person"):
+            with (
+                self.subTest(person=pid),
+                self.assertRaisesRegex(ValueError, "invalid_person_selection"),
+            ):
+                store.accept_feedback(self.feedback(store, qid, "田中", person_id=pid))
+        self.assertEqual(store.feedback_history(qid), [])
+        self.assertEqual(store.pending_outbox(100), [])
+
+    def test_explicit_new_person_does_not_merge_a_known_name(self):
+        store = self.store()
+        qid = self.question(store)
+        self.known_person("existing-tanaka")
+        snapshot = self.feedback(store, qid, "田中", new_person=True)
+        first = store.accept_feedback(snapshot)
+        again = store.accept_feedback(snapshot)
+        pid = store.decisions("recording-a", "asr-a")[0]["person_id"]
+        self.assertNotEqual(pid, "existing-tanaka")
+        self.assertEqual(first["feedback_id"], again["feedback_id"])
+        self.assertEqual(sum(p["name"] == "田中" for p in store.people()), 2)
+
+    def test_legacy_snapshot_defaults_do_not_create_duplicate_feedback(self):
+        store = self.store()
+        qid = self.question(store)
+        snapshot = self.feedback(store, qid)
+        first = store.accept_feedback(snapshot)
+        row = self.db.execute(
+            "SELECT data FROM memory_feedback WHERE id=?", (first["feedback_id"],)
+        ).fetchone()
+        legacy = json.loads(row[0])
+        legacy["snapshot"].pop("person_id", None)
+        legacy["snapshot"].pop("new_person", None)
+        self.db.execute(
+            "UPDATE memory_feedback SET data=? WHERE id=?",
+            (json.dumps(legacy), first["feedback_id"]),
+        )
+        self.assertEqual(
+            store.accept_feedback(snapshot)["feedback_id"], first["feedback_id"]
+        )
+        self.assertEqual(len(store.pending_outbox(100)), 1)
+
     def test_a_human_self_identification_reuses_the_known_owner(self):
         store = self.store()
         owner = store.ensure_owner("緒方")

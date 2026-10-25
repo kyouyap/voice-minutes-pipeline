@@ -71,6 +71,8 @@ class FeedbackSnapshot:
     answer: str
     target: Literal["current_future", "current", "matching_past"] = "current_future"
     apply: bool = False
+    person_id: str | None = None
+    new_person: bool = False
 
 
 @dataclass(frozen=True)
