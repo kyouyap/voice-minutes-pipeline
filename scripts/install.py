@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "local.voice-minutes-pipeline"
@@ -213,6 +214,20 @@ completion_enabled = false
     return config, minutes, plist
 
 
+def setup_speech_model(data, binary):
+    model = tomllib.loads((data / "minutes-config.toml").read_text())["transcription"][
+        "model"
+    ]
+    env = {
+        **os.environ,
+        "MINUTES_CONFIG_PATH": str(data / "minutes-config.toml"),
+        "MINUTES_DATA_DIR": str(data / "minutes"),
+    }
+    subprocess.run(
+        [binary, "setup", "--model", model, "--download-only"], env=env, check=True
+    )
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -227,12 +242,16 @@ def main():
         help="Write preview configs to this directory; do not install",
     )
     parser.add_argument("--no-start", action="store_true")
-    parser.add_argument("--build-minutes-bridge", action="store_true",
-                        help="Build the pinned local voice adapter with its isolated Rust toolchain")
+    parser.add_argument(
+        "--build-minutes-bridge",
+        action="store_true",
+        help="Build the pinned local voice adapter with its isolated Rust toolchain",
+    )
     args = parser.parse_args()
     home = Path.home()
     if args.build_minutes_bridge and not args.render_only:
         from scripts.build_minutes_bridge import build_bridge
+
         build_bridge(home / "Library/Application Support/voice-minutes-pipeline")
     if not args.render_only:
         if sys.platform != "darwin":
@@ -320,17 +339,7 @@ def main():
         print(
             "専用のChatGPT認証が必要です。docs/setup.mdのCodexログイン手順を実行してください。"
         )
-    # Config is isolated from an existing Minutes installation.
-    env = {
-        **os.environ,
-        "MINUTES_CONFIG_PATH": str(data / "minutes-config.toml"),
-        "MINUTES_DATA_DIR": str(data / "minutes"),
-    }
-    subprocess.run(
-        [binaries["minutes"], "setup", "--model", "medium", "--download-only"],
-        env=env,
-        check=True,
-    )
+    setup_speech_model(data, binaries["minutes"])
     versions = {
         k: subprocess.run(
             [v, "--version"], capture_output=True, text=True

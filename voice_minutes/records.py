@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 from dataclasses import asdict
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,7 +14,12 @@ from jsonschema import Draft202012Validator
 
 from .pipeline import Retryable
 from .pipeline import atomic_json
-from .prompts import DETAIL_PROMPT, ENRICHED_DETAIL_PROMPT, RECONCILE_PROMPT, SUMMARY_PROMPT
+from .prompts import (
+    DETAIL_PROMPT,
+    ENRICHED_DETAIL_PROMPT,
+    RECONCILE_PROMPT,
+    SUMMARY_PROMPT,
+)
 
 PART_SCHEMA = Path(__file__).with_name("record-part.schema.json")
 SUMMARY_SCHEMA = Path(__file__).with_name("record-summary.schema.json")
@@ -127,7 +133,9 @@ def validate_part(part, units):
         by_id = {u["id"]: u for u in units}
         positions = {u["id"]: i for i, u in enumerate(units)}
         speakers = explicit_speakers(units)
-        speakers.update(u['verified_speaker'] for u in units if u.get('verified_speaker'))
+        speakers.update(
+            u["verified_speaker"] for u in units if u.get("verified_speaker")
+        )
         used, ordered = [], []
         for section in part["sections"]:
             ancestors = {}
@@ -137,12 +145,19 @@ def validate_part(part, units):
                     raise ValueError("source reference")
                 if entry["speaker"] is not None and entry["speaker"] not in speakers:
                     raise ValueError("speaker")
-                if any('speaker_state' in by_id[i] for i in ids):
-                    groups={by_id[i].get('speaker_group') for i in ids}
-                    if len(groups)>1:raise ValueError('mixed speaker groups')
-                    if entry['speaker'] is not None and any(entry['speaker'] not in
-                        ({by_id[i].get('verified_speaker')} | explicit_speakers([by_id[i]])) for i in ids):
-                        raise ValueError('speaker outside confirmed source')
+                if any("speaker_state" in by_id[i] for i in ids):
+                    groups = {by_id[i].get("speaker_group") for i in ids}
+                    if len(groups) > 1:
+                        raise ValueError("mixed speaker groups")
+                    if entry["speaker"] is not None and any(
+                        entry["speaker"]
+                        not in (
+                            {by_id[i].get("verified_speaker")}
+                            | explicit_speakers([by_id[i]])
+                        )
+                        for i in ids
+                    ):
+                        raise ValueError("speaker outside confirmed source")
                 parent = entry["reply_to"]
                 if parent is not None and parent not in ancestors:
                     raise ValueError("reply reference")
@@ -174,10 +189,9 @@ def validate_part(part, units):
 
 def validate_record(record):
     try:
-        if (
-            record.get('version') not in (2,3) or set(record)
-            != ({"version", "sources", "sections", "excluded", "summary", "provenance"}
-                | ({'annotations'} if record.get('version')==3 else set()))
+        if record.get("version") not in (2, 3) or set(record) != (
+            {"version", "sources", "sections", "excluded", "summary", "provenance"}
+            | ({"annotations"} if record.get("version") == 3 else set())
         ):
             raise ValueError("version")
         units = record["sources"]
@@ -197,7 +211,11 @@ def validate_record(record):
         ):
             raise ValueError("source hash")
         entries = [e for s in record["sections"] for e in s["entries"]]
-        display_units=enriched_units(units,record['annotations']) if record['version']==3 else units
+        display_units = (
+            enriched_units(units, record["annotations"])
+            if record["version"] == 3
+            else units
+        )
         ids = [e["id"] for e in entries]
         if ids != [f"E{i:06}" for i in range(1, len(entries) + 1)]:
             raise ValueError("entry ids")
@@ -215,53 +233,83 @@ def validate_record(record):
         validate_part(
             {"sections": part_sections, "excluded": record["excluded"]}, display_units
         )
-        speakers=explicit_speakers(display_units)|{u['verified_speaker'] for u in display_units if u.get('verified_speaker')}
+        speakers = explicit_speakers(display_units) | {
+            u["verified_speaker"] for u in display_units if u.get("verified_speaker")
+        }
         _validate_summary(record["summary"], by_id, speakers)
-        if record['version']==3:_validate_commitments(record['summary'],by_id)
+        if record["version"] == 3:
+            _validate_commitments(record["summary"], by_id)
     except Exception as error:
         if isinstance(error, Retryable):
             raise
         raise Retryable("record_invalid_contract") from None
 
 
-def enriched_units(units,annotations):
+def enriched_units(units, annotations):
     from .memory_types import TextCorrection
     from .vocabulary import apply_to_units
+
     schema_validator(ENRICHMENT_SCHEMA).validate(annotations)
-    raw=''.join(u['text'] for u in units)
-    if annotations['source_hash']!=hashlib.sha256(raw.encode()).hexdigest():
-        raise ValueError('enrichment source hash')
-    by_id={u['id']:u for u in units};decisions={}
-    for decision in annotations['speakers']:
-        sid=decision['source_id'];state=decision['state'];refs=decision['evidence_refs']
-        if sid not in by_id or sid in decisions:raise ValueError('enrichment source id')
-        if state in ('confirmed','matched'):
-            if not decision['person_id'] or not refs:raise ValueError('missing identity evidence')
-            if state=='confirmed' and not any(r.startswith('feedback') for r in refs):raise ValueError('missing human confirmation')
-            if state=='matched' and not all(any(r.startswith(prefix) for r in refs)
-                    for prefix in ('voice:','analysis:','policy:')):raise ValueError('missing match evidence')
-        decisions[sid]=decision
-    corrections=tuple(TextCorrection(**c) for c in annotations['corrections'])
-    result=apply_to_units(units,corrections)
+    raw = "".join(u["text"] for u in units)
+    if annotations["source_hash"] != hashlib.sha256(raw.encode()).hexdigest():
+        raise ValueError("enrichment source hash")
+    by_id = {u["id"]: u for u in units}
+    decisions = {}
+    for decision in annotations["speakers"]:
+        sid = decision["source_id"]
+        state = decision["state"]
+        refs = decision["evidence_refs"]
+        if sid not in by_id or sid in decisions:
+            raise ValueError("enrichment source id")
+        if state in ("confirmed", "matched"):
+            if not decision["person_id"] or not refs:
+                raise ValueError("missing identity evidence")
+            if state == "confirmed" and not any(r.startswith("feedback") for r in refs):
+                raise ValueError("missing human confirmation")
+            if state == "matched" and not all(
+                any(r.startswith(prefix) for r in refs)
+                for prefix in ("voice:", "analysis:", "policy:")
+            ):
+                raise ValueError("missing match evidence")
+        decisions[sid] = decision
+    corrections = tuple(TextCorrection(**c) for c in annotations["corrections"])
+    result = apply_to_units(units, corrections)
     for unit in result:
-        decision=decisions.get(unit['id'],{})
-        unit['speaker_state']=decision.get('state','unresolved')
-        unit['verified_speaker']=decision.get('display_name') if unit['speaker_state'] in ('confirmed','matched') else None
-        track=next((r for r in decision.get('evidence_refs',[]) if r.startswith('track:')),None)
-        unit['speaker_group']=decision.get('person_id') if unit['verified_speaker'] else track
-        unit['speaker_refs']=decision.get('evidence_refs',[])
-        unit['correction_refs']=[c.rule_id for c in corrections if c.source_id==unit['id']]
-        pid=decision.get('person_id')
-        unit['knowledge_refs']=[r for r in annotations['knowledge_refs'] if
-            (pid and pid in r) or r in {'rule:'+rid for rid in unit['correction_refs']}]
+        decision = decisions.get(unit["id"], {})
+        unit["speaker_state"] = decision.get("state", "unresolved")
+        unit["verified_speaker"] = (
+            decision.get("display_name")
+            if unit["speaker_state"] in ("confirmed", "matched")
+            else None
+        )
+        track = next(
+            (r for r in decision.get("evidence_refs", []) if r.startswith("track:")),
+            None,
+        )
+        unit["speaker_group"] = (
+            decision.get("person_id") if unit["verified_speaker"] else track
+        )
+        unit["speaker_refs"] = decision.get("evidence_refs", [])
+        unit["correction_refs"] = [
+            c.rule_id for c in corrections if c.source_id == unit["id"]
+        ]
+        pid = decision.get("person_id")
+        unit["knowledge_refs"] = [
+            r
+            for r in annotations["knowledge_refs"]
+            if (pid and pid in r)
+            or r in {"rule:" + rid for rid in unit["correction_refs"]}
+        ]
     return result
 
 
-def _validate_commitments(summary,entries):
-    uncertain=re.compile(r'(?:担当|誰が|引き受け|約束|承認|合意).{0,16}(?:未定|決めていない|決まっていない|していない|されていない)')
-    for item in summary['todos']+summary['decisions']:
-        if any(uncertain.search(entries[ref]['text']) for ref in item['entry_ids']):
-            raise ValueError('unconfirmed commitment')
+def _validate_commitments(summary, entries):
+    uncertain = re.compile(
+        r"(?:担当|誰が|引き受け|約束|承認|合意).{0,16}(?:未定|決めていない|決まっていない|していない|されていない)"
+    )
+    for item in summary["todos"] + summary["decisions"]:
+        if any(uncertain.search(entries[ref]["text"]) for ref in item["entry_ids"]):
+            raise ValueError("unconfirmed commitment")
 
 
 def _validate_summary(summary, by_id, speakers):
@@ -339,11 +387,16 @@ class RecordBuilder:
         return value
 
     def _detail(self, folder, units, context, speakers):
-        enriched=any('speaker_state' in u for u in units)
-        if enriched:speakers=explicit_speakers(units)|{u['verified_speaker'] for u in units if u.get('verified_speaker')}
+        enriched = any("speaker_state" in u for u in units)
+        if enriched:
+            speakers = explicit_speakers(units) | {
+                u["verified_speaker"] for u in units if u.get("verified_speaker")
+            }
         data = {
             "mode": "detail",
-            "units": [{k:v for k,v in u.items() if k!='raw_text'} for u in units] if enriched else units,
+            "units": [{k: v for k, v in u.items() if k != "raw_text"} for u in units]
+            if enriched
+            else units,
             "context": context,
             "allowed_speakers": sorted(speakers),
             "allowed_exclusions": {
@@ -359,14 +412,18 @@ class RecordBuilder:
             },
         }
         if enriched:
-            data['context']=[{k:v for k,v in u.items() if k!='raw_text'} for u in context]
-            data['knowledge_context']=self._knowledge_context(units)
+            data["context"] = [
+                {k: v for k, v in u.items() if k != "raw_text"} for u in context
+            ]
+            data["knowledge_context"] = self._knowledge_context(units)
         for attempt in range(2):
             try:
                 value = self._cached(
                     folder,
                     data,
-                    ENRICHED_DETAIL_PROMPT if any('speaker_state' in u for u in units) else DETAIL_PROMPT,
+                    ENRICHED_DETAIL_PROMPT
+                    if any("speaker_state" in u for u in units)
+                    else DETAIL_PROMPT,
                     PART_SCHEMA,
                     lambda v: validate_part(v, units),
                 )
@@ -387,15 +444,21 @@ class RecordBuilder:
                     folder, units[middle:], (context + units[:middle])[-2:], speakers
                 )
 
-    def _knowledge_context(self,units):
-        path=self.cfg.data/'state.sqlite3'
-        if not path.is_file():return []
+    def _knowledge_context(self, units):
+        path = self.cfg.data / "state.sqlite3"
+        if not path.is_file():
+            return []
         from .memory_store import MemoryStore
-        people={u['speaker_group'] for u in units if u.get('verified_speaker')}
-        if not people:return []
-        with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='memory_questions'").fetchone():return []
-            return MemoryStore(db,scope='normal').person_context(people)
+
+        people = {u["speaker_group"] for u in units if u.get("verified_speaker")}
+        if not people:
+            return []
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='memory_questions'"
+            ).fetchone():
+                return []
+            return MemoryStore(db, scope="normal").person_context(people)
 
     def _metadata(self, folder, data, available, speakers):
         def validate(value):
@@ -415,7 +478,8 @@ class RecordBuilder:
                         raise ValueError("summary ownership")
                 if data["mode"] == "overview" and value["participants"]:
                     raise ValueError("overview participants")
-                if data.get('evidence_mode')=='annotated':_validate_commitments(value,available)
+                if data.get("evidence_mode") == "annotated":
+                    _validate_commitments(value, available)
             except Exception:
                 raise Retryable("record_invalid_summary") from None
 
@@ -535,7 +599,8 @@ class RecordBuilder:
                 "context": previous[-2:],
                 "allowed_speakers": sorted(speakers),
             }
-            if enriched:data['evidence_mode']='annotated'
+            if enriched:
+                data["evidence_mode"] = "annotated"
             available = {e["id"]: e for e in group + previous[-2:]}
             summary = self._metadata(folder, data, available, speakers)
             summaries.append(summary)
@@ -594,37 +659,55 @@ class RecordBuilder:
         raise Retryable("record_overview_too_large")
 
     def __call__(self, transcript, *, enrichment=None):
-        if transcript.get('visibility')=='local' or transcript.get('local_only'):
-            raise Retryable('record_local_only')
+        if transcript.get("visibility") == "local" or transcript.get("local_only"):
+            raise Retryable("record_local_only")
         raw_units = source_units(transcript)
-        units=raw_units
+        units = raw_units
         if not transcript["text"].strip() or not units:
             raise Retryable("record_empty_transcript")
         source_hash = hashlib.sha256(transcript["text"].encode()).hexdigest()
-        generator_version=self.version
-        annotations=None
+        generator_version = self.version
+        annotations = None
         if enrichment is not None:
             try:
-                annotations=json.loads(json.dumps(asdict(enrichment),ensure_ascii=False))
-                units=enriched_units(raw_units,annotations)
+                annotations = json.loads(
+                    json.dumps(asdict(enrichment), ensure_ascii=False)
+                )
+                units = enriched_units(raw_units, annotations)
             except Exception:
-                raise Retryable('record_invalid_enrichment') from None
-            generator_version=hashlib.sha256((self.version+ENRICHED_DETAIL_PROMPT).encode()+ENRICHMENT_SCHEMA.read_bytes()).hexdigest()
+                raise Retryable("record_invalid_enrichment") from None
+            generator_version = hashlib.sha256(
+                (self.version + ENRICHED_DETAIL_PROMPT).encode()
+                + ENRICHMENT_SCHEMA.read_bytes()
+            ).hexdigest()
         key = hashlib.sha256((source_hash + generator_version).encode()).hexdigest()
-        folder = self.cfg.data / "summaries" / (key + (".records-v3.parts" if annotations else ".records-v2.parts"))
+        folder = (
+            self.cfg.data
+            / "summaries"
+            / (key + (".records-v3.parts" if annotations else ".records-v2.parts"))
+        )
         speakers = explicit_speakers(units)
-        if annotations:speakers|={u['verified_speaker'] for u in units if u.get('verified_speaker')}
-        unit_by_id={u['id']:u for u in units}
+        if annotations:
+            speakers |= {
+                u["verified_speaker"] for u in units if u.get("verified_speaker")
+            }
+        unit_by_id = {u["id"]: u for u in units}
         sections, excluded, preceding, by_source = [], [], [], {}
         count = 0
-        for group in _batches(units, 6000, lambda u: len(u.get('raw_text',u["text"])) + 50):
+        for group in _batches(
+            units, 6000, lambda u: len(u.get("raw_text", u["text"])) + 50
+        ):
             for part in self._detail(folder, group, preceding[-2:], speakers):
                 for section in part["sections"]:
                     entries = []
                     for entry in section["entries"]:
-                        if annotations and entry['speaker'] is None:
-                            names={unit_by_id[s].get('verified_speaker') for s in entry['source_ids']}
-                            if len(names)==1 and None not in names:entry=entry|{'speaker':names.pop()}
+                        if annotations and entry["speaker"] is None:
+                            names = {
+                                unit_by_id[s].get("verified_speaker")
+                                for s in entry["source_ids"]
+                            }
+                            if len(names) == 1 and None not in names:
+                                entry = entry | {"speaker": names.pop()}
                         count += 1
                         entry_id = f"E{count:06}"
                         parent = (
@@ -642,12 +725,15 @@ class RecordBuilder:
             "sources": raw_units,
             "sections": sections,
             "excluded": excluded,
-            "summary": self._summary(folder, sections, speakers,enriched=bool(annotations)),
+            "summary": self._summary(
+                folder, sections, speakers, enriched=bool(annotations)
+            ),
             "provenance": {
                 "source_hash": source_hash,
                 "generator_version": generator_version,
             },
         }
-        if annotations:record['annotations']=annotations
+        if annotations:
+            record["annotations"] = annotations
         validate_record(record)
         return record

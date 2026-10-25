@@ -9,6 +9,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Request {
     pub protocol: u32, pub op: String, pub root: PathBuf, pub scope: String,
     pub database: PathBuf, pub config: PathBuf, pub model: String, pub ffmpeg: String,
+    #[serde(default = "default_ffprobe")]
+    pub ffprobe: String,
     pub audio: Option<PathBuf>, pub audio_hash: Option<String>,
     pub analysis: Option<AnalysisRef>, pub evidence: Option<AudioEvidence>,
     pub source: Option<SourceRef>, pub person_id: Option<String>, pub name: Option<String>,
@@ -25,6 +27,8 @@ pub struct SourceRef { pub recording_id: String, pub asr_hash: String, pub sourc
 pub struct AudioEvidence { pub analysis: AnalysisRef, pub track_id: String, pub spans: Vec<(f64, f64)> }
 #[derive(Deserialize)]
 pub struct Policy { pub threshold: f32, pub min_margin: f32, pub version: String }
+
+fn default_ffprobe() -> String { "ffprobe".into() }
 
 pub fn hash_file(path: &Path) -> Result<String> {
     let mut f = fs::File::open(path)?;

@@ -14,6 +14,24 @@ from scripts import install
 
 
 class InstallTests(unittest.TestCase):
+    def test_update_downloads_the_configured_speech_model_without_downgrading(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = Path(temp)
+            config = data / "minutes-config.toml"
+            config.write_text('[transcription]\nmodel="large-v3"\n')
+            calls = []
+            with patch.object(
+                install.subprocess,
+                "run",
+                side_effect=lambda args, **kw: calls.append((args, kw)),
+            ):
+                install.setup_speech_model(data, "minutes-test")
+            self.assertEqual(
+                calls[0][0],
+                ["minutes-test", "setup", "--model", "large-v3", "--download-only"],
+            )
+            self.assertEqual(config.read_text(), '[transcription]\nmodel="large-v3"\n')
+
     def archive(self, root, *, link=False):
         archive = root / "minutes.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:

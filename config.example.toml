@@ -12,6 +12,11 @@ ffmpeg_bin = "ffmpeg"
 ffprobe_bin = "ffprobe"
 codex_model = "gpt-6.1-sol"
 max_attempts = 12
+# macOS全体のメモリ状況で音声モデルを待機・停止する。
+resource_guard_enabled = true
+resource_start_free_percent = 20
+resource_running_free_percent = 15
+resource_check_seconds = 5
 
 [privacy]
 # ChatGPTの学習オプトアウトを確認後、enable-cloudで一度だけ有効化。
@@ -24,6 +29,8 @@ data_source_id = "312c82f7-0baa-4f41-a85e-e596a36d9a90"
 [memory]
 # 実音声の評価とNotion読戻しの後に有効化する。
 enabled = false
+# 候補収集と人の回答だけを先に運用できる。自動名付けとは別に設定する。
+collect_enabled = false
 poll_seconds = 300
 parent_page_id = "5b9ab2f4-281a-4cc7-a25a-29b20994fa7b"
 bridge_bin = ""

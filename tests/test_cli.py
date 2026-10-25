@@ -88,3 +88,34 @@ class StatusTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main(["--config", str(config), "status"]), 0)
             self.assertFalse((root / "data").exists())
+
+    def test_memory_seed_queues_existing_asr_while_the_worker_owns_the_heavy_lock(self):
+        from voice_minutes.cli import WorkerLock
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = self.config(root)
+            data = root / "data"
+            state = State(data / "state.sqlite3")
+            state.db.execute(
+                "INSERT INTO jobs(id,stage,recorded_at,audio,visibility) VALUES('recording-a','done','2026-10-25','a.wav','normal')"
+            )
+            state.db.commit()
+            state.close()
+            (data / "transcripts").mkdir()
+            (data / "transcripts/recording-a.json").write_text('{"text":"発言"}')
+            with WorkerLock(data), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(
+                    main(["--config", str(config), "memory", "seed", "recording-a"]), 0
+                )
+            self.assertEqual(json.loads(output.getvalue())["queued"], 1)
+            state = State(data / "state.sqlite3")
+            self.addCleanup(state.close)
+            from voice_minutes.memory_store import MemoryStore
+
+            self.assertEqual(
+                MemoryStore(state.db, scope="normal").mapping("seed", "recording-a")[
+                    "state"
+                ],
+                "queued",
+            )

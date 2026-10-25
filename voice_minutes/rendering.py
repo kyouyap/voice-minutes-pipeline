@@ -61,7 +61,10 @@ def record_blocks(record):
     validate_record(record)
     summary = record["summary"]
     category = summary["category"]
-    speaker_labels={s['source_id']:s['display_name'] for s in record.get('annotations',{}).get('speakers',[])}
+    speaker_labels = {
+        s["source_id"]: s["display_name"]
+        for s in record.get("annotations", {}).get("speakers", [])
+    }
     result = [
         block("heading_2", "まとめ"),
         block("heading_3", "概要"),
@@ -115,9 +118,17 @@ def record_blocks(record):
         )
         nodes, active_branch = {}, []
         for entry in section["entries"]:
-            candidates={speaker_labels.get(s) for s in entry['source_ids']}
-            fallback=next(iter(candidates)) if len(candidates)==1 and None not in candidates else None
-            label = (entry["speaker"] or fallback or ("この発言の話し手" if record['version']==3 else "話者不明")) + ": "
+            candidates = {speaker_labels.get(s) for s in entry["source_ids"]}
+            fallback = (
+                next(iter(candidates))
+                if len(candidates) == 1 and None not in candidates
+                else None
+            )
+            label = (
+                entry["speaker"]
+                or fallback
+                or ("この発言の話し手" if record["version"] == 3 else "話者不明")
+            ) + ": "
             node = block("bulleted_list_item", entry["text"])
             node["bulleted_list_item"]["rich_text"].insert(
                 0,

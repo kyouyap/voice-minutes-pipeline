@@ -1,6 +1,7 @@
 """Contract E2E: real WAV/ffprobe/processes/SQLite; ASR, LLM and HTTP are explicit fakes."""
 
 import hashlib
+from contextlib import closing
 import inspect
 import json
 from pathlib import Path
@@ -99,7 +100,7 @@ class ProcessFlowTests(unittest.TestCase):
             self.assertNotIn("S000001", body)
             self.assertNotIn("記録を整理中", body)
             p.state.close()
-            with sqlite3.connect(cfg.data / "state.sqlite3") as db:
+            with closing(sqlite3.connect(cfg.data / "state.sqlite3")) as db:
                 self.assertEqual(
                     db.execute("PRAGMA integrity_check").fetchone()[0], "ok"
                 )

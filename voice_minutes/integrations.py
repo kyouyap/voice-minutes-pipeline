@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import copy
 import getpass
 import math
 import os
@@ -8,6 +9,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import threading
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -31,7 +33,7 @@ def cancel_active_child():
 
 
 def validate_summary(value):
-    if value.get("version") in (2,3):
+    if value.get("version") in (2, 3):
         from .records import validate_record
 
         validate_record(value)
@@ -39,9 +41,11 @@ def validate_summary(value):
     Draft202012Validator(json.loads(SCHEMA.read_text())).validate(value)
 
 
-def run_private(args, *, timeout, env=None, input=None, cwd=None):
+def run_private(args, *, timeout, env=None, input=None, cwd=None, memory_policy=None):
     """Never forward raw child output/errors to logs or the console."""
     global ACTIVE_CHILD
+    if memory_policy:
+        memory_policy.check(starting=True)
     try:
         process = subprocess.Popen(
             args,
@@ -57,15 +61,35 @@ def run_private(args, *, timeout, env=None, input=None, cwd=None):
         raise Permanent("command_unavailable") from None
     ACTIVE_CHILD = process
     try:
-        try:
-            stdout, _ = process.communicate(input=input, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            cancel_active_child()
-            process.communicate()
-            raise Retryable("command_timeout") from None
+        deadline = time.monotonic() + timeout
+        pending_input = input
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                stdout, _ = process.communicate(
+                    input=pending_input,
+                    timeout=min(remaining, memory_policy.check_seconds)
+                    if memory_policy
+                    else remaining,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                pending_input = None
+                if time.monotonic() >= deadline:
+                    raise Retryable("command_timeout")
+                if memory_policy:
+                    memory_policy.check(starting=False)
         if process.returncode:
             raise Retryable("command_exit_" + str(process.returncode))
         return stdout
+    except BaseException:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.communicate()
+        raise
     finally:
         if ACTIVE_CHILD is process:
             ACTIVE_CHILD = None
@@ -106,6 +130,8 @@ class LocalASR:
             raise Permanent("invalid_audio") from None
 
     def __call__(self, path):
+        from .resource_policy import MemoryPolicy
+
         duration = self.probe(path)
         parts_dir = self.cfg.data / "transcripts" / (path.stem + ".parts")
         parts_dir.mkdir(mode=0o700, exist_ok=True)
@@ -159,6 +185,7 @@ class LocalASR:
                         ],
                         timeout=7200,
                         env=minutes_env(self.cfg),
+                        memory_policy=MemoryPolicy.for_config(self.cfg),
                     )
                     try:
                         part = json.loads(raw)["data"]
@@ -304,7 +331,7 @@ class CodexSummarizer:
     def detailed(self, transcript, *, enrichment=None):
         from .records import RecordBuilder
 
-        return RecordBuilder(self.cfg, self.generate)(transcript,enrichment=enrichment)
+        return RecordBuilder(self.cfg, self.generate)(transcript, enrichment=enrichment)
 
     def __call__(self, transcript):
         return self.detailed(transcript)
@@ -319,7 +346,7 @@ def rich(text):
 
 def page_payload(data_source_id, job_id, recorded_at, s):
     validate_summary(s)
-    detailed = s.get("version") in (2,3)
+    detailed = s.get("version") in (2, 3)
     if detailed:
         s = s["summary"]
         recorded_at = (
@@ -387,6 +414,20 @@ class NotionClient:
         self.cfg, self._token = cfg, token
         self.opener = opener or urllib.request.urlopen
         self.last_request = 0
+        self._rate = {"lock": threading.Lock(), "last": 0.0}
+        self._guard = None
+
+    def guarded(self, guard):
+        client = copy.copy(self)
+        previous = self._guard
+
+        def check():
+            if previous:
+                previous()
+            guard()
+
+        client._guard = check
+        return client
 
     def token(self):
         if self._token is None:
@@ -406,8 +447,12 @@ class NotionClient:
             raise Permanent("notion_missing_token")
         return self._token
 
-    def request(self, method, path, body=None, *, write=False):
-        wait = max(0, 0.4 - (time.monotonic() - self.last_request))
+    def request(self, method, path, body=None, *, write=False, guard=None):
+        with self._rate["lock"]:
+            return self._request_locked(method, path, body, write=write, guard=guard)
+
+    def _request_locked(self, method, path, body=None, *, write=False, guard=None):
+        wait = max(0, 0.4 - (time.monotonic() - self._rate["last"]))
         if wait:
             time.sleep(wait)
         req = urllib.request.Request(
@@ -422,7 +467,11 @@ class NotionClient:
                 "Content-Type": "application/json",
             },
         )
-        self.last_request = time.monotonic()
+        if self._guard:
+            self._guard()
+        if guard:
+            guard()
+        self.last_request = self._rate["last"] = time.monotonic()
         try:
             with self.opener(req, timeout=45) as r:
                 return json.load(r)
@@ -475,4 +524,5 @@ class NotionClient:
 
     def publish_revision(self, request, record, *, resume=False):
         from .revisions import publish_revision
-        return publish_revision(self,request,record,resume=resume)
+
+        return publish_revision(self, request, record, resume=resume)

@@ -132,3 +132,44 @@ SQLite内の音声参照は`audio/`内のファイル名なので、データデ
 
 worker.logは5MB×最大5ファイル。外部コマンドの生ログや会話本文は記録しません。launchdの標準出力・エラーログは通常空で、起動失敗だけを確認します。
 自動削除はありません。容量が増えた場合も原音を勝手に消しません。将来削除ポリシーを導入する際は、完了・バックアップ・privateの扱いを決めてから追加します。
+# 人物・用語の記憶
+
+録音の置き方は従来どおりです。`memory setup` が作るNotion「会話の記憶」の「確認待ち」で、抜粋と候補を読んで「回答」に名前・呼び名や正式表記を入力し、「反映する」をチェックします。通常は300秒以内に回答をローカルへ受け付け、音声処理の空き時間に声の採用と記録の更新を順に実行します。反映先の既定は「今回と今後」。声の見本として採用するのは、確認行に表示した発言だけです。
+
+人物の名前を確認しても、職業・関係などの推測は別の候補のままです。「人物情報」の確認には「はい」か「いいえ」で回答します。声の品質が足りないと、人物の確認は残り、声の採用だけが品質待ちになります。「保留」「わからない」でも回答できます。回答を書き換えると以前の声や用語規則を取り消し、元の文字起こしから再処理します。元音声の再認識はしません。
+
+新しい訂正は「確認待ち」に行を追加し、種類「訂正依頼」、対象の会話、回答を指定します。単語は `使用 → 仕様` の形式で、抜粋には対象の原文の発言を入れます。人物の表記変更は人物を選んで `名前：正しい名前`、声の取消は人物を選んで `声を取り消す`、辞書規則の取消は用語を選んで `用語を取り消す` と記入します。受信後に根拠を付けた新しい確認行を作るので、その内容を確認して回答します。人物表記の変更は同じ人物の名前の変更であり、別人への付け替えは発言の人物確認から行います。対象や意味を一意に決められない依頼は「再確認」となります。
+
+過去の会話も対象にする場合は、確認行に対象と条件を固定できたものだけを更新します。任意の全履歴への一括適用はしません。更新は元のNotionページとURLを保ち、保存済み本文と一致する機械生成部分だけを置き換えます。手入力や競合を検出した場合は更新を止め、元本文を残します。
+
+## 導入・状態確認
+
+```sh
+uv run --locked python -m voice_minutes memory setup
+# 親ページの接続を広げず、作成済みの専用ページだけを接続する場合
+uv run --locked python -m voice_minutes memory setup --root-page-id PAGE_UUID
+uv run --locked python -m voice_minutes memory status
+uv run --locked python -m voice_minutes memory seed RECORDING_ID RECORDING_ID
+```
+
+`seed` は既存ASRの再利用を予約します。完了は `memory status` の `seed_jobs` で確認します。既存の会話本文や声の登録を、人の回答なしに変えません。重い処理は常駐ワーカーの既存ロック内で一つずつ実行します。`memory setup` は専用ページと3つの表を作成・検証するだけで、モデルのダウンロードや自動名付けの有効化はしません。
+
+設定の `[memory] collect_enabled=true` は新しい録音から候補を蓄積します。`enabled=true` は、測定済みの `voice_policy_path` があるときだけ声の自動照合を使います。両方とも既定はfalseです。初期の候補収集は前者だけを有効にして始められます。`bridge_bin` は `scripts/build_minutes_bridge.py` がインストールした実行ファイルへ設定します。Whisperのモデル選択は既存の `minutes-config.toml` を保ち、話者処理の追加でlarge-v3を常駐させません。
+
+macOSではWhisperと話者モデルの開始前に端末全体のメモリを確認します。既定は空き20%以上かつ通常のメモリ圧力で開始し、処理中は5秒ごとに確認、空き15%未満または圧力上昇なら自身の子プロセス群を停止します。状態を取得できない場合も開始を見送ります。`[processing] resource_*` で調整できますが、他アプリによる急な使用増加やOS障害まで防げる保証ではありません。Dockerなど他アプリを自動停止する処理はありません。
+
+`resource_memory_pressure` / `resource_memory_status_unavailable` は少なくとも5分待機し、通常の再試行回数を消費しません。完了済みASRや30分単位のチェックポイントは保持します。常駐サービスを再開する前に `memory_pressure -Q` と `sysctl kern.memorystatus_vm_pressure_level` を確認し、端末が逼迫している間に繰り返し推論を起動しないでください。
+
+## 声の評価と復旧
+
+人が確認した正解ラベルをGit外へ保存し、見本・閾値調整・評価を録音単位で分けます。評価用JSONは `{"human_verified":true,"labels":[{"recording_id":"…","source_id":"…","person_id":"…またはnull","partition":"tuningまたはevaluation"}]}`。nullは登録済み人物ではない話者です。source_idは運用者がローカル評価で使うもので、普段読むNotion本文には出しません。
+
+```sh
+uv run --locked python -m voice_minutes service stop
+uv run --locked python -m voice_minutes memory evaluate /private/labels.json --output /private/report.json
+uv run --locked python -m voice_minutes service start
+```
+
+見本の録音は実際の有効な人手確認から取得します。調整・評価それぞれに2録音以上、既知人物と未登録人物の発言を5件以上ずつ必要とします。調整と独立した評価で誤名付けがある、または正しい識別がない場合は有効化できません。小さい評価の観測値であり精度保証にはなりません。評価コマンドは設定を自動変更せず、不足時には `insufficient_data` と理由を残します。
+
+導入前はSQLiteのbackup APIで状態を退避し、設定とLaunchAgentのplistも保存します。音声・ASR・原文、`memory/`、`revisions/`、`publish/`、`summaries/` を削除しないでください。旧版は `[memory] enabled=false, collect_enabled=false` にして退避したplistへ戻せます。作成済みのNotionページやローカル履歴はそのまま保持できます。local-onlyへ変更した録音は以降のAI・Notion送信から除外され、その録音を根拠にした声も次の解析前に失効します。過去に送信済みの内容を外部から自動消去する機能ではありません。

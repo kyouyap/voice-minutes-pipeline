@@ -259,6 +259,16 @@ def main(argv=None):
     a = sub.add_parser("enqueue")
     a.add_argument("audio", type=Path)
     a.add_argument("--local-only", action="store_true")
+    memory = sub.add_parser("memory")
+    commands = memory.add_subparsers(dest="memory_command", required=True)
+    setup = commands.add_parser("setup")
+    setup.add_argument("--root-page-id")
+    commands.add_parser("status")
+    seed = commands.add_parser("seed")
+    seed.add_argument("ids", nargs="+")
+    evaluation = commands.add_parser("evaluate")
+    evaluation.add_argument("fixture", type=Path)
+    evaluation.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     if args.command == "set-token":
         from .keychain import store_token
@@ -269,6 +279,8 @@ def main(argv=None):
     if args.command == "service":
         return service(args.action)
     cfg = Config.load(args.config)
+    if args.command == "memory":
+        return memory_command(cfg, args)
     if args.command == "use-jpr":
         from .jpr import configure
 
@@ -357,7 +369,7 @@ def main(argv=None):
                 raise ValueError("backup_must_be_outside_data")
             dest.mkdir(parents=True, exist_ok=False, mode=0o700)
             state = State(cfg.data / "state.sqlite3")
-            with sqlite3.connect(dest / "state.sqlite3") as target:
+            with closing(sqlite3.connect(dest / "state.sqlite3")) as target, target:
                 state.db.backup(target)
             state.close()
             for name in ["audio", "transcripts", "summaries"]:
@@ -412,6 +424,8 @@ def main(argv=None):
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
+        if p.memory and args.command == "run":
+            p.memory.start_feedback_poller()
         try:
             while running:
                 with p.state.db:
@@ -433,8 +447,102 @@ def main(argv=None):
                         break
                     time.sleep(1)
         finally:
+            if p.memory:
+                p.memory.stop_feedback_poller()
             p.state.close()
     return 0
+
+
+def memory_command(cfg, args):
+    from .memory_store import MemoryStore
+    from .minutes_bridge import MinutesBridge
+    from .memory_worker import MemoryWorker
+    from .notion_memory import NotionMemory
+
+    if args.memory_command == "status" and not (cfg.data / "state.sqlite3").exists():
+        print(
+            json.dumps(
+                {
+                    "state_exists": False,
+                    "automatic_memory_enabled": cfg.memory_enabled,
+                    "collection_enabled": cfg.memory_collect_enabled,
+                }
+            )
+        )
+        return 0
+    state = State(cfg.data / "state.sqlite3")
+    try:
+        store = MemoryStore(state.db, scope="normal")
+        client = NotionClient(cfg)
+        notion = NotionMemory(client, store)
+        worker = MemoryWorker(
+            cfg, state, MinutesBridge(cfg), CodexSummarizer(cfg), notion
+        )
+        if args.memory_command == "setup":
+            if not cfg.cloud_enabled:
+                raise ValueError("memory_setup_requires_cloud_authorization")
+            if args.root_page_id:
+                existing = store.mapping("bootstrap", "root")
+                if existing and existing.get("id", "").replace(
+                    "-", ""
+                ) != args.root_page_id.replace("-", ""):
+                    raise ValueError("memory_root_already_configured")
+                root = client.request("GET", "pages/" + args.root_page_id)
+                if root.get("in_trash") or root.get("archived"):
+                    raise ValueError("memory_root_archived")
+                store.map(
+                    "bootstrap", "root", {"id": root["id"], "url": root.get("url")}
+                )
+            result = notion.bootstrap(cfg.memory_parent_page_id)
+        elif args.memory_command == "seed":
+            selected = []
+            for prefix in args.ids:
+                matches = [
+                    r
+                    for r in state.rows()
+                    if r["id"].startswith(prefix)
+                    and r["stage"] == "done"
+                    and r["visibility"] == "normal"
+                ]
+                if len(matches) != 1:
+                    raise ValueError("seed_recording_missing_or_ambiguous")
+                rid = matches[0]["id"]
+                if not (cfg.data / "transcripts" / (rid + ".json")).is_file():
+                    raise ValueError("seed_asr_missing")
+                selected.append(rid)
+            for rid in dict.fromkeys(selected):
+                if (store.mapping("seed", rid) or {}).get("state") != "done":
+                    store.map("seed", rid, {"state": "queued"})
+            result = {
+                "queued": len(set(selected)),
+                "note": "常駐ワーカーが既存ASRを再利用して順番に処理します。",
+            }
+        elif args.memory_command == "evaluate":
+            from .memory_evaluation import evaluate
+
+            with WorkerLock(cfg.data):
+                result = evaluate(cfg, store, worker.bridge, args.fixture)
+            destination = args.output or cfg.data / "memory/evaluations" / (
+                str(int(time.time())) + ".json"
+            )
+            atomic_json(destination, result)
+            result = {**result, "report_path": str(destination), "activated": False}
+        else:
+            result = worker.status()
+            result["setup"] = {
+                k: (store.mapping("bootstrap", k) or {}).get("url")
+                for k in ("root", "pending", "people", "terms")
+            }
+            result["seed_jobs"] = [
+                {"recording_id": r["local_key"], **json.loads(r["data"])}
+                for r in state.db.execute(
+                    "SELECT local_key,data FROM memory_mappings WHERE scope='normal' AND kind='seed'"
+                )
+            ]
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        state.close()
 
 
 def entry():

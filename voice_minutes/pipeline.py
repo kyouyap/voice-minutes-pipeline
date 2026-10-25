@@ -45,32 +45,40 @@ class Config:
     ffprobe_bin: str = "ffprobe"
     codex_model: str = "gpt-6.1-sol"
     max_attempts: int = 12
+    resource_guard_enabled: bool = True
+    resource_start_free_percent: float = 20.0
+    resource_running_free_percent: float = 15.0
+    resource_check_seconds: float = 5.0
     input_mode: str = "marker"
     jpr_since: str = ""
     memory_enabled: bool = False
+    memory_collect_enabled: bool = False
     memory_poll_seconds: float = 300
-    memory_parent_page_id: str = '5b9ab2f4-281a-4cc7-a25a-29b20994fa7b'
-    minutes_bridge_bin: str = ''
-    minutes_diarization_model: str = 'community-1'
-    memory_voice_policy_path: str = ''
+    memory_parent_page_id: str = "5b9ab2f4-281a-4cc7-a25a-29b20994fa7b"
+    minutes_bridge_bin: str = ""
+    minutes_diarization_model: str = "community-1"
+    memory_voice_policy_path: str = ""
 
     @classmethod
     def load(cls, path: Path):
         d = tomllib.loads(path.read_text())
         p, q, n = d["paths"], d.get("processing", {}), d.get("notion", {})
-        memory=d.get('memory',{})
+        memory = d.get("memory", {})
         return cls(
             **{k: Path(p[k]).expanduser().resolve() for k in ["inbox", "data", "logs"]},
             **q,
             cloud_enabled=d.get("privacy", {}).get("cloud_enabled", False),
             data_source_id=n.get("data_source_id", ""),
             database_id=n.get("database_id", ""),
-            memory_enabled=memory.get('enabled',False),
-            memory_poll_seconds=memory.get('poll_seconds',300),
-            memory_parent_page_id=memory.get('parent_page_id','5b9ab2f4-281a-4cc7-a25a-29b20994fa7b'),
-            minutes_bridge_bin=memory.get('bridge_bin',''),
-            minutes_diarization_model=memory.get('diarization_model','community-1'),
-            memory_voice_policy_path=memory.get('voice_policy_path',''),
+            memory_enabled=memory.get("enabled", False),
+            memory_collect_enabled=memory.get("collect_enabled", False),
+            memory_poll_seconds=memory.get("poll_seconds", 300),
+            memory_parent_page_id=memory.get(
+                "parent_page_id", "5b9ab2f4-281a-4cc7-a25a-29b20994fa7b"
+            ),
+            minutes_bridge_bin=memory.get("bridge_bin", ""),
+            minutes_diarization_model=memory.get("diarization_model", "community-1"),
+            memory_voice_policy_path=memory.get("voice_policy_path", ""),
         )
 
 
@@ -130,6 +138,7 @@ class State:
         CREATE TABLE IF NOT EXISTS private_intents (id TEXT PRIMARY KEY);
         """)
         from .memory_store import migrate
+
         migrate(self.db)
         os.chmod(path, 0o600)
 
@@ -165,11 +174,32 @@ class State:
 
 
 class Pipeline:
-    def __init__(self, cfg: Config, asr, llm, notion):
+    def __init__(self, cfg: Config, asr, llm, notion, *, memory=None):
         self.cfg, self.asr, self.llm, self.notion = cfg, asr, llm, notion
         for name in ["audio", "transcripts", "summaries"]:
             (cfg.data / name).mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state = State(cfg.data / "state.sqlite3")
+        self.memory = memory
+        if memory is None:
+            from .memory_store import MemoryStore
+
+            store = MemoryStore(self.state.db, scope="normal")
+            if (
+                cfg.memory_enabled
+                or cfg.memory_collect_enabled
+                or store.mapping("bootstrap", "pending")
+            ):
+                from .memory_worker import MemoryWorker
+                from .minutes_bridge import MinutesBridge
+                from .notion_memory import NotionMemory
+
+                self.memory = MemoryWorker(
+                    cfg,
+                    self.state,
+                    MinutesBridge(cfg),
+                    llm,
+                    NotionMemory(notion, store),
+                )
 
     def refresh_private_intents(self):
         private_hashes = set()
@@ -348,6 +378,14 @@ class Pipeline:
     def tick(self, now=None):
         from .integrations import validate_summary
 
+        if self.memory:
+            at = time.time() if now is None else now
+            if not self.memory._poll_thread:
+                self.memory.poll_feedback(at)
+            self.memory.run_one_outbox(at)
+            self.memory.run_one_revision(at)
+            self.memory.run_one_seed(at)
+
         now = time.time() if now is None else now
         cooldown = self.state.db.execute(
             "SELECT value FROM meta WHERE key='notion_cooldown'"
@@ -380,7 +418,14 @@ class Pipeline:
                     continue
                 if stage == "transcribed":
                     if not summary.exists():
-                        result = self.llm(json.loads(transcript.read_text()))
+                        text = json.loads(transcript.read_text())
+                        if self.memory and (
+                            self.cfg.memory_enabled or self.cfg.memory_collect_enabled
+                        ):
+                            enrichment = self.memory.after_asr(row, text)
+                            result = self.memory.build_record(row, text, enrichment)
+                        else:
+                            result = self.llm(text)
                         validate_summary(result)
                         atomic_json(summary, result)
                     self.state.update(
@@ -394,7 +439,7 @@ class Pipeline:
                     continue
                 result = json.loads(summary.read_text())
                 validate_summary(result)
-                detailed = result.get("version") in (2,3)
+                detailed = result.get("version") in (2, 3)
                 resume = stage == "publishing"
                 if detailed:
                     original = json.loads(transcript.read_text())["text"]
@@ -423,12 +468,21 @@ class Pipeline:
                 )  # durable intent BEFORE remote write
                 stage = "publishing"
                 try:
+                    publisher = (
+                        self.notion.guarded(
+                            lambda: self.memory._guard(
+                                job_id, json.loads(summary.read_text())
+                            )
+                        )
+                        if self.memory
+                        else self.notion
+                    )
                     page = (
-                        self.notion.publish(
+                        publisher.publish(
                             job_id, row["recorded_at"], result, resume=resume
                         )
                         if detailed
-                        else self.notion.create(job_id, row["recorded_at"], result)
+                        else publisher.create(job_id, row["recorded_at"], result)
                     )
                 except Retryable as e:
                     if not isinstance(e, Uncertain):
@@ -443,14 +497,48 @@ class Pipeline:
                     attempts=0,
                     error_code=None,
                 )
+                if self.memory:
+                    try:
+                        self.memory.after_publication(
+                            {
+                                **row,
+                                "notion_id": page["id"],
+                                "notion_url": page.get("url"),
+                            }
+                        )
+                    except Retryable as error:
+                        logging.warning("memory_projection_pending code=%s", error.code)
                 logging.info("published id=%s", job_id[:12])
             except Exception as e:
-                attempts = row["attempts"] + 1
+                if self.memory and self.private(job_id) and stage != "publishing":
+                    self.state.update(
+                        job_id,
+                        stage="local_done",
+                        visibility="local",
+                        error_code=None,
+                        blocked=0,
+                    )
+                    continue
                 code = (
                     e.code
                     if isinstance(e, Retryable)
                     else "internal_" + type(e).__name__
                 )
+                if code in (
+                    "resource_memory_pressure",
+                    "resource_memory_status_unavailable",
+                ):
+                    self.state.update(
+                        job_id,
+                        next_attempt=now + max(getattr(e, "delay", 300), 300),
+                        error_code=code,
+                        blocked=0,
+                    )
+                    logging.warning(
+                        "job_resource_wait id=%s code=%s", job_id[:12], code
+                    )
+                    continue
+                attempts = row["attempts"] + 1
                 delay = max(
                     getattr(e, "delay", 0),
                     min(3600, 30 * 2 ** min(attempts - 1, 7)) + random.uniform(0, 10),

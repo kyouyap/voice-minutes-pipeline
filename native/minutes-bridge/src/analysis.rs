@@ -45,6 +45,31 @@ fn wav(req: &Request, audio: &Path, spans: Option<&[(f64, f64)]>) -> Result<temp
     Ok(output)
 }
 
+fn chunk_plan(duration: f64) -> Result<Vec<(usize, f64, f64)>> {
+    if !duration.is_finite() || duration <= 0.0 || duration > 86400.0 {
+        return Err("unsupported_audio_duration".into());
+    }
+    let mut parts = Vec::new();
+    let mut offset = 0.0;
+    while offset < duration {
+        parts.push((parts.len(), offset, (duration - offset).min(1800.0)));
+        offset += 1800.0;
+    }
+    Ok(parts)
+}
+
+fn chunk_track(index: usize, track: &str) -> String { format!("chunk-{index}:{track}") }
+
+fn decoded_chunk(req: &Request, audio: &Path, start: f64, duration: f64) -> Result<tempfile::NamedTempFile> {
+    let output = tempfile::Builder::new().suffix(".wav").tempfile_in(&req.root)?;
+    let status = Command::new(&req.ffmpeg).args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss"])
+        .arg(start.to_string()).arg("-i").arg(audio).arg("-t").arg(duration.to_string())
+        .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]).arg(output.path())
+        .stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    if !status.success() { return Err("audio_decode_failed".into()); }
+    Ok(output)
+}
+
 pub fn analyze(req: &Request) -> Result<Value> {
     let audio = req.audio.as_ref().ok_or("missing_audio")?;
     let audio_hash = req.audio_hash.as_deref().ok_or("missing_audio_hash")?;
@@ -53,24 +78,29 @@ pub fn analyze(req: &Request) -> Result<Value> {
     let model_id = voice::model_version(&cfg);
     let seg_info = diarize::diarization_model_for_config(&cfg);
     let emb_info = diarize::embedding_model_for_config(&cfg);
-    let fingerprint = hash_bytes(format!("bridge-v1:{}:{}:{}", cfg.diarization.threshold,
+    let fingerprint = hash_bytes(format!("bridge-v2-chunks1800:{}:{}:{}", cfg.diarization.threshold,
         hash_file(&cfg.diarization.model_path.join(seg_info.segmentation_filename))?,
         hash_file(&cfg.diarization.model_path.join(emb_info.filename))?).as_bytes());
     let relative = PathBuf::from("analysis").join(format!("{audio_hash}-{fingerprint}.json"));
     let target = confined(&req.root, &req.root.join(&relative))?;
     if !target.exists() {
-        let decoded = wav(req, audio, None)?;
+        let probe = Command::new(&req.ffprobe).args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"])
+            .arg(audio).stderr(Stdio::null()).output()?;
+        if !probe.status.success() || probe.stdout.len() > 100 { return Err("audio_probe_failed".into()); }
+        let duration: f64 = String::from_utf8(probe.stdout)?.trim().parse()?;
+        let mut segments = vec![];
+        for (chunk_index, offset, seconds) in chunk_plan(duration)? {
+        let decoded = decoded_chunk(req, audio, offset, seconds)?;
         let result = diarize::diarize(decoded.path(), &cfg).ok_or("diarization_unavailable")?;
         let mut reader = hound::WavReader::open(decoded.path())?;
         let samples: Vec<i16> = reader.samples::<i16>().collect::<std::result::Result<_, _>>()?;
-        let mut segments = vec![];
         let mut windows = vec![];
         let mut window_indices = vec![];
         for seg in &result.segments {
             let overlap = result.segments.iter().any(|other| other.speaker != seg.speaker
                 && other.start < seg.end && seg.start < other.end);
             let index = segments.len();
-            segments.push(Segment { track_id: seg.speaker.clone(), start: seg.start, end: seg.end,
+            segments.push(Segment { track_id: chunk_track(chunk_index, &seg.speaker), start: seg.start + offset, end: seg.end + offset,
                 overlap, embedding: None });
             // Each clean turn gets its own evidence; never use a whole-cluster centroid as proof.
             if !overlap && seg.end - seg.start >= 3.0 {
@@ -84,6 +114,7 @@ pub fn analyze(req: &Request) -> Result<Value> {
             for (index, embedding) in window_indices.into_iter().zip(embeddings) {
                 segments[index].embedding = Some(embedding);
             }
+        }
         }
         let artifact = Analysis { version: 1, audio: audio.clone(), audio_hash: audio_hash.into(),
             model_id: model_id.into(), model_fingerprint: fingerprint, segments };
@@ -172,6 +203,16 @@ pub fn matches(req: &Request) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_recordings_are_bounded_and_chunk_tracks_never_share_an_identity() {
+        let parts = chunk_plan(7254.229333).unwrap();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(parts[4].1, 7200.0);
+        assert!((parts[4].2 - 54.229333).abs() < 0.001);
+        assert!(parts.iter().all(|(_,_,duration)| *duration <= 1800.0));
+        assert_ne!(chunk_track(0, "A"), chunk_track(1, "A"));
+        assert!(chunk_plan(f64::NAN).is_err());
+    }
     #[test]
     fn a_ten_second_probe_does_not_identify_the_rest_of_a_long_turn() {
         let temp = tempfile::tempdir().unwrap();

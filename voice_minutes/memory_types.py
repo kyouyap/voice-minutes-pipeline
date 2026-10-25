@@ -2,15 +2,16 @@
 
 No acoustic feature vectors belong in these public-to-the-generator values.
 """
+
 from dataclasses import dataclass
 from typing import Literal
 
-Scope = Literal['normal', 'local']
+Scope = Literal["normal", "local"]
 
 
 def check_scope(scope: Scope) -> Scope:
-    if scope not in ('normal', 'local'):
-        raise ValueError('invalid_memory_scope')
+    if scope not in ("normal", "local"):
+        raise ValueError("invalid_memory_scope")
     return scope
 
 
@@ -41,7 +42,7 @@ class SpeakerDecision:
     source_id: str
     person_id: str | None
     display_name: str
-    state: Literal['confirmed', 'matched', 'candidate', 'unresolved']
+    state: Literal["confirmed", "matched", "candidate", "unresolved"]
     evidence_refs: tuple[str, ...] = ()
 
 
@@ -68,7 +69,7 @@ class FeedbackSnapshot:
     question_id: str
     question_version: str
     answer: str
-    target: Literal['current_future', 'current', 'matching_past'] = 'current_future'
+    target: Literal["current_future", "current", "matching_past"] = "current_future"
     apply: bool = False
 
 
@@ -77,7 +78,7 @@ class RevisionRequest:
     recording_id: str
     revision_id: str
     reason: str
-    from_stage: Literal['display', 'attribution', 'correction', 'diarization', 'asr']
+    from_stage: Literal["display", "attribution", "correction", "diarization", "asr"]
     dependency_refs: tuple[str, ...] = ()
 
 
@@ -88,5 +89,7 @@ class VoicePolicy:
     version: str
 
     def __post_init__(self):
-        if not (0 <= self.threshold <= 1 and 0 <= self.min_margin <= 2 and self.version):
-            raise ValueError('invalid_voice_policy')
+        if not (
+            0 <= self.threshold <= 1 and 0 <= self.min_margin <= 2 and self.version
+        ):
+            raise ValueError("invalid_voice_policy")
