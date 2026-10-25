@@ -47,17 +47,30 @@ class Config:
     max_attempts: int = 12
     input_mode: str = "marker"
     jpr_since: str = ""
+    memory_enabled: bool = False
+    memory_poll_seconds: float = 300
+    memory_parent_page_id: str = '5b9ab2f4-281a-4cc7-a25a-29b20994fa7b'
+    minutes_bridge_bin: str = ''
+    minutes_diarization_model: str = 'community-1'
+    memory_voice_policy_path: str = ''
 
     @classmethod
     def load(cls, path: Path):
         d = tomllib.loads(path.read_text())
         p, q, n = d["paths"], d.get("processing", {}), d.get("notion", {})
+        memory=d.get('memory',{})
         return cls(
             **{k: Path(p[k]).expanduser().resolve() for k in ["inbox", "data", "logs"]},
             **q,
             cloud_enabled=d.get("privacy", {}).get("cloud_enabled", False),
             data_source_id=n.get("data_source_id", ""),
             database_id=n.get("database_id", ""),
+            memory_enabled=memory.get('enabled',False),
+            memory_poll_seconds=memory.get('poll_seconds',300),
+            memory_parent_page_id=memory.get('parent_page_id','5b9ab2f4-281a-4cc7-a25a-29b20994fa7b'),
+            minutes_bridge_bin=memory.get('bridge_bin',''),
+            minutes_diarization_model=memory.get('diarization_model','community-1'),
+            memory_voice_policy_path=memory.get('voice_policy_path',''),
         )
 
 
