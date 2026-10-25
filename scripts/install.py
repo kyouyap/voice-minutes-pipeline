@@ -227,8 +227,13 @@ def main():
         help="Write preview configs to this directory; do not install",
     )
     parser.add_argument("--no-start", action="store_true")
+    parser.add_argument("--build-minutes-bridge", action="store_true",
+                        help="Build the pinned local voice adapter with its isolated Rust toolchain")
     args = parser.parse_args()
     home = Path.home()
+    if args.build_minutes_bridge and not args.render_only:
+        from scripts.build_minutes_bridge import build_bridge
+        build_bridge(home / "Library/Application Support/voice-minutes-pipeline")
     if not args.render_only:
         if sys.platform != "darwin":
             raise SystemExit("macOS required")

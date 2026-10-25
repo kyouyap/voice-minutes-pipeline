@@ -9,6 +9,7 @@ __pycache__/
 build/
 dist/
 config.local.toml
+native/minutes-bridge/target/
 .env*
 auth.json
 *.sqlite3*

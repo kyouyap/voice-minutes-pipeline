@@ -1,0 +1,22 @@
+[package]
+name = "vmp-minutes-bridge"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+minutes-core = { git = "https://github.com/silverstein/minutes", rev = "8f4aa2fbeea7e7563341c334949d016053403d33", default-features = false, features = ["diarize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+fs2 = "0.4"
+rusqlite = { version = "0.40", features = ["bundled", "hooks", "limits"] }
+tempfile = "3"
+# Match the pinned Minutes lockfile: later ORT release candidates change ndarray/API contracts.
+ort = { version = "=2.0.0-rc.10", features = ["ndarray"] }
+ort-sys = "=2.0.0-rc.10"
+hound = "3.5"
+
+[profile.release]
+strip = true
+lto = "thin"
