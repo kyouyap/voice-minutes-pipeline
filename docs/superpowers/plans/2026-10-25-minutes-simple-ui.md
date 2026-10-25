@@ -45,13 +45,13 @@
 - Extend `FeedbackSnapshot` with defaulted `person_id: str | None = None` and `new_person: bool = False`.
 - `_resolve_answer(question, answer, feedback_id, *, person_id=None, new_person=False)` returns an existing or newly confirmed local identity. Old snapshots remain readable and old positional arguments keep their meaning.
 
-- [ ] **Step 1: Add failing tests** `test_explicit_person_id_selects_one_of_same_named_people`, `test_explicit_person_id_rejects_unconfirmed_or_unknown_person`, `test_explicit_new_person_does_not_merge_a_known_name`. Assert exact decision person IDs, no unintended profile changes, and one outbox item on repeated input.
-- [ ] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_memory_store.py -q`.
+- [x] **Step 1: Add failing tests** `test_explicit_person_id_selects_one_of_same_named_people`, `test_explicit_person_id_rejects_unconfirmed_or_unknown_person`, `test_explicit_new_person_does_not_merge_a_known_name`. Assert exact decision person IDs, no unintended profile changes, and one outbox item on repeated input.
+- [x] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_memory_store.py -q`.
   Expected: new tests fail because the snapshot does not accept explicit person selection.
-- [ ] **Step 3: Implement** explicit ID validation and new-person intent, preserving question-version, source, scope and feedback-history checks.
-- [ ] **Step 4: Run** the Task 1 command, then `.venv/bin/python -m unittest discover -s tests -q`.
+- [x] **Step 3: Implement** explicit ID validation and new-person intent, preserving question-version, source, scope and feedback-history checks.
+- [x] **Step 4: Run** the Task 1 command, then `.venv/bin/python -m unittest discover -s tests -q`.
   Expected: PASS.
-- [ ] **Step 5: Commit** the three Task 1 files with `feat: select remembered people by identity`.
+- [x] **Step 5: Commit** the three Task 1 files with `feat: select remembered people by identity`.
 
 ### Task 2: Implement the native one-question UI
 
@@ -64,14 +64,14 @@
 - `poll_answers()` returns `FeedbackSnapshot` values only for a valid, unambiguous bound action; existing IDs use `person_id`, new-name submissions use `new_person=True`.
 - `project_person(person, page)` / `project_term(rule, page)` place details under collapsed toggles and preserve user-authored blocks.
 
-- [ ] **Step 1: Add failing tests** for: three home destinations; one pending question; already answered questions disappearing from the pending flow; registered-person choice without text input; new-person-only text entry; multiple checked controls; stale versions; missing/edited action blocks; retry after a lost append; unchanged refresh preserving a checked answer; nested details and preservation of unrelated user content.
-- [ ] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_notion_ui.py -q`.
+- [x] **Step 1: Add failing tests** for: three home destinations; one pending question; already answered questions disappearing from the pending flow; registered-person choice without text input; new-person-only text entry; multiple checked controls; stale versions; missing/edited action blocks; retry after a lost append; unchanged refresh preserving a checked answer; nested details and preservation of unrelated user content.
+- [x] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_notion_ui.py -q`.
   Expected: FAIL because `SimpleMemoryUI` is missing.
-- [ ] **Step 3: Implement** owned callout frames with durable bindings, recoverable append/rebuild, checked-action parsing, a candidate selector and a separate name-entry page. Native to-do checkboxes submit an answer in one tap. New names are edited in one dedicated paragraph and confirmed by its checkbox. If a managed write is incomplete, disable its binding until readback verifies the rendered blocks.
-- [ ] **Step 4: Implement** three root destinations by converting people/terms to full-page galleries, moving the existing pending database under the confirmation page as history, and shortening the root introduction. Do not trash or recreate databases. Gallery cards show only names and, for people, voice state.
-- [ ] **Step 5: Run** the Task 2 command and the full unittest suite.
+- [x] **Step 3: Implement** owned callout frames with durable bindings, recoverable append/rebuild, checked-action parsing, a candidate selector and a separate name-entry page. Native to-do checkboxes submit an answer in one tap. New names are edited in one dedicated paragraph and confirmed by its checkbox. If a managed write is incomplete, disable its binding until readback verifies the rendered blocks.
+- [x] **Step 4: Implement** three root destinations by converting people/terms to full-page galleries, moving the existing pending database under the confirmation page as history, and shortening the root introduction. Do not trash or recreate databases. Gallery cards show only names and, for people, voice state.
+- [x] **Step 5: Run** the Task 2 command and the full unittest suite.
   Expected: PASS; private/scope tests still pass.
-- [ ] **Step 6: Commit** Task 2 files with `feat: add focused Notion memory pages`.
+- [x] **Step 6: Commit** Task 2 files with `feat: add focused Notion memory pages`.
 
 ### Task 3: Integrate, apply and verify the real Notion workflow
 
@@ -82,15 +82,15 @@
 - UI answers share `poll_answers` with the existing database inbox. `MemoryWorker.poll_feedback` refreshes the view after the store handles each answer.
 - `./scripts/vmp memory ui` applies and rereads the migration without running audio processing. Bootstrap/status expose its confirmation URL after installation.
 
-- [ ] **Step 1: Add failing tests** for optional installation, worker answer/refresh, no duplicate handling across poll cycles, held-question reopening, existing row identity preservation, source privacy change, and re-entrant/restart projection.
-- [ ] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_notion_ui.py -q`.
+- [x] **Step 1: Add failing tests** for optional installation, worker answer/refresh, no duplicate handling across poll cycles, held-question reopening, existing row identity preservation, source privacy change, and re-entrant/restart projection.
+- [x] **Step 2: Run** `.venv/bin/python -m unittest discover -s tests -p test_notion_ui.py -q`.
   Expected: new integration tests FAIL before the hooks exist.
-- [ ] **Step 3: Implement** integration hooks, the explicit CLI migration and concise usage text. Keep old database feedback functional for existing rows.
-- [ ] **Step 4: Run** `.venv/bin/python -m unittest discover -s tests -q` and `/Users/ogatatakuya/.local/bin/ruff check voice_minutes tests`.
+- [x] **Step 3: Implement** integration hooks, the explicit CLI migration and concise usage text. Keep old database feedback functional for existing rows.
+- [x] **Step 4: Run** `.venv/bin/python -m unittest discover -s tests -q` and `/Users/ogatatakuya/.local/bin/ruff check voice_minutes tests`.
   Expected: all tests and Ruff PASS. Do not reload acoustic models for UI verification.
-- [ ] **Step 5: Apply** to the existing authorized Notion root. Reread the real root, gallery settings and a real pending page. Use browser UI to minimize database-page property visibility if needed, then verify mobile width. Preserve evidence screenshots and compare the actual controls with the approved mockups.
-- [ ] **Step 6: Verify** choice/new-name/hold flows against isolated test content; do not answer real questions on the user's behalf. Restart the service only after checking that a heavy audio job is not interrupted; otherwise wait for a safe point. Check subsequent polling and page readback.
-- [ ] **Step 7: Commit** integration and documentation; perform one fresh whole-change review, fix important findings with failing tests first, and preserve the active worktree and running pipeline.
+- [x] **Step 5: Apply** to the existing authorized Notion root. Reread the real root, gallery settings and a real pending page. Use browser UI to minimize database-page property visibility if needed, then verify mobile width. Preserve evidence screenshots and compare the actual controls with the approved mockups.
+- [x] **Step 6: Verify** choice/new-name/hold flows against isolated test content; do not answer real questions on the user's behalf. Restart the service only after checking that a heavy audio job is not interrupted; otherwise wait for a safe point. Check subsequent polling and page readback.
+- [x] **Step 7: Commit** integration and documentation; perform one fresh whole-change review, fix important findings with failing tests first, and preserve the active worktree and running pipeline.
 
 ## Approval and execution
 
