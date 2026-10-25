@@ -13,7 +13,7 @@ from unittest.mock import patch
 import test_notion_memory as legacy
 from voice_minutes.integrations import NotionClient, rich
 from voice_minutes.memory_store import MemoryStore
-from voice_minutes.memory_types import SourceRef
+from voice_minutes.memory_types import SourceRef, FeedbackSnapshot
 from voice_minutes.notion_memory import NotionMemory
 from voice_minutes.pipeline import Config, State, Uncertain, Retryable
 from voice_minutes.memory_worker import MemoryWorker
@@ -379,6 +379,58 @@ class NotionUITests(unittest.TestCase):
             len({a["id"] for a in frame["controls"]}), len(frame["controls"])
         )
 
+    def test_lost_append_recovers_a_name_and_checked_control_entered_before_readback(
+        self,
+    ):
+        self.question()
+        ui = self.ui()
+        self.http.lose_append = True
+        with self.assertRaises(Uncertain):
+            ui.install()
+        name = next(
+            n
+            for n in self.http.blocks.values()
+            if n["type"] == "paragraph"
+            and legacy.content(n["paragraph"]["rich_text"])
+            == "ここに名前・呼び名を入力"
+        )
+        action = next(
+            n
+            for n in self.http.blocks.values()
+            if n["type"] == "to_do"
+            and legacy.content(n["to_do"]["rich_text"]) == "追加して回答する"
+        )
+        self.http.edit(name["id"], {"paragraph": {"rich_text": rich("田中")}})
+        self.http.edit(action["id"], {"to_do": {"checked": True}})
+        ui.install()
+        ui.install()
+        snapshot = ui.poll_answers()[0]
+        self.assertTrue(snapshot.new_person)
+        self.assertEqual(snapshot.answer, "田中")
+        setup = self.store.mapping("ui", "enabled")
+        self.assertEqual(
+            sum(n["type"] == "quote" for n in ui._children(setup["check_id"])), 1
+        )
+        self.assertEqual(
+            next(
+                c["id"]
+                for c in self.frame(setup["check_id"])["controls"]
+                if c["kind"] == "new_person"
+            ),
+            action["id"],
+        )
+
+    def test_lost_append_still_rejects_an_edited_immutable_quote(self):
+        self.question()
+        ui = self.ui()
+        self.http.lose_append = True
+        with self.assertRaises(Uncertain):
+            ui.install()
+        quote = next(n for n in self.http.blocks.values() if n["type"] == "quote")
+        self.http.edit(quote["id"], {"quote": {"rich_text": rich("別の発言")}})
+        with self.assertRaises(Uncertain):
+            ui.install()
+
     def test_only_one_pending_question_is_shown_and_user_content_is_preserved(self):
         first, second = self.question("a"), self.question("b")
         ui = self.ui()
@@ -556,6 +608,56 @@ class NotionUITests(unittest.TestCase):
         self.assertEqual(len(self.store.feedback_history(qid)), 2)
         self.assertEqual(self.store.get_question(qid)["state"], "accepted")
 
+    def test_worker_hold_resume_updates_machine_mirrored_history_and_scope(self):
+        qid = self.question()
+        owner = self.store.ensure_owner("緒方")
+        setup = self.memory.install_ui()
+        worker = MemoryWorker(
+            dataclasses.replace(self.cfg, cloud_enabled=True),
+            self.state,
+            object(),
+            object(),
+            self.memory,
+        )
+        frame = self.frame(setup["check_id"])
+        self.check(frame, "target", target="current")
+        self.check(frame, "hold")
+        worker.poll_feedback(1000)
+        row_id = self.store.mapping("question", qid)["id"]
+        self.assertEqual(
+            self.http.pages[row_id]["properties"]["状態"]["select"]["name"], "保留"
+        )
+        self.check(self.frame(row_id), "person", person_id=owner)
+        worker.poll_feedback(1001)
+        props = self.http.pages[row_id]["properties"]
+        self.assertEqual(props["状態"]["select"]["name"], "回答受付")
+        self.assertEqual(legacy.content(props["回答"]["rich_text"]), "緒方")
+        self.assertEqual(props["反映先"]["select"]["name"], "今回と今後")
+
+    def test_native_resume_preserves_a_legacy_answer_edited_by_the_user(self):
+        qid = self.question()
+        owner = self.store.ensure_owner("緒方")
+        setup = self.memory.install_ui()
+        worker = MemoryWorker(
+            dataclasses.replace(self.cfg, cloud_enabled=True),
+            self.state,
+            object(),
+            object(),
+            self.memory,
+        )
+        self.check(self.frame(setup["check_id"]), "hold")
+        worker.poll_feedback(1000)
+        row_id = self.store.mapping("question", qid)["id"]
+        self.http.pages[row_id]["properties"]["回答"] = {
+            "rich_text": rich("自分で修正した回答")
+        }
+        self.check(self.frame(row_id), "person", person_id=owner)
+        worker.poll_feedback(1001)
+        self.assertEqual(
+            legacy.content(self.http.pages[row_id]["properties"]["回答"]["rich_text"]),
+            "自分で修正した回答",
+        )
+
     def test_held_links_also_work_for_rows_projected_before_the_ui_upgrade(self):
         qid = self.question()
         ui = self.ui()
@@ -629,6 +731,83 @@ class NotionUITests(unittest.TestCase):
         )
         with self.assertRaises(Retryable):
             ui.refresh()
+
+    def test_picker_names_are_guarded_by_their_own_recording_provenance(self):
+        qid = self.question()
+        self.store.index_recording(
+            "roster-b",
+            "asr-b",
+            [{"id": "S1", "text": "名乗ります。", "start": 0, "end": 5}],
+        )
+        pid = self.store.put_person_candidate(
+            SourceRef("roster-b", "asr-b", ("S1",)),
+            {"track_id": "b", "display_name": "別録音の人物名"},
+        )
+        self.db.execute(
+            "UPDATE memory_people SET data=json_set(data, '$.identity_state', 'confirmed') WHERE id=?",
+            (pid,),
+        )
+        ui = self.ui()
+        setup = ui.install()
+        q = {
+            k: v
+            for k, v in self.store.get_question(qid).items()
+            if k not in ("id", "version", "state")
+        }
+        q["reason"] = "新しい説明"
+        self.store.freeze_question(q)
+        self.memory.before_egress = lambda: self.db.execute(
+            "INSERT OR IGNORE INTO private_intents VALUES(?)", ("roster-b",)
+        )
+        before = len(self.http.requests)
+        with self.assertRaises(Retryable):
+            ui.refresh()
+        for method, path, body in self.http.requests[before:]:
+            if method in ("POST", "PATCH"):
+                self.assertNotIn("別録音の人物名", json.dumps(body, ensure_ascii=False))
+        ui.refresh()
+        self.assertFalse(
+            any(
+                c.get("person_id") == pid
+                for c in self.frame(setup["check_id"])["controls"]
+            )
+        )
+
+    def test_native_answer_mirror_guards_the_selected_persons_provenance(self):
+        qid = self.question()
+        other = self.question("b")
+        self.store.accept_feedback(
+            FeedbackSnapshot(
+                other,
+                self.store.get_question(other)["version"],
+                "別録音の人物名",
+                apply=True,
+            )
+        )
+        person = next(p for p in self.store.people() if p["name"] == "別録音の人物名")
+        setup = self.memory.install_ui()
+        self.check(self.frame(setup["check_id"]), "person", person_id=person["id"])
+        worker = MemoryWorker(
+            dataclasses.replace(self.cfg, cloud_enabled=True),
+            self.state,
+            object(),
+            object(),
+            self.memory,
+        )
+
+        def privatize_after_receipt():
+            if self.store.get_question(qid)["state"] == "accepted":
+                self.db.execute(
+                    "INSERT OR IGNORE INTO private_intents VALUES(?)", ("recording-b",)
+                )
+
+        self.memory.before_egress = privatize_after_receipt
+        before = len(self.http.requests)
+        with self.assertRaises(Retryable):
+            worker.poll_feedback(1000)
+        for method, path, body in self.http.requests[before:]:
+            if method in ("POST", "PATCH"):
+                self.assertNotIn("別録音の人物名", json.dumps(body, ensure_ascii=False))
 
     def test_person_page_keeps_profile_details_out_of_the_initial_properties(self):
         self.question()

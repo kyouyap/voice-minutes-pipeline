@@ -783,14 +783,25 @@ class NotionMemory:
         row = self._request("GET", "pages/" + page_id)
         props = row["properties"]
         submission = self.store.mapping("ui_submission", question_id) or {}
-        native = (
+        mirror = self.store.mapping("ui_mirror", page_id) or {}
+        remote_answer = text(props.get("回答", {}))
+        remote_target = TARGETS.get(
+            props.get("反映先", {}).get("select", {}).get("name")
+        )
+        unchanged_mirror = (
+            remote_answer == mirror.get("answer")
+            and remote_target == mirror.get("target")
+            if mirror.get("version") == version
+            else not remote_answer and remote_target == "current_future"
+        )
+        submission_matches = (
             self.ui_enabled()
-            and not text(props.get("回答", {}))
             and submission.get("version") == version
             and "answer" in result
             and submission.get("answer") == result["answer"]
             and submission.get("target") == result.get("target")
         )
+        native = submission_matches and unchanged_mirror
         if text(props.get("質問版", {})) != version or (
             "answer" in result
             and text(props.get("回答", {})) != result["answer"]
@@ -850,7 +861,10 @@ class NotionMemory:
             "pages/" + page_id,
             {"properties": machine},
             write=True,
-            recording_ids=(question["source"]["recording_id"],),
+            recording_ids=tuple(
+                set(source_recordings(question))
+                | (set(submission.get("origins", [])) if submission_matches else set())
+            ),
         )
         reread = self._request("GET", "pages/" + page_id)
         if any(
@@ -859,3 +873,14 @@ class NotionMemory:
             if "select" in value
         ):
             raise Uncertain("notion_memory_result_unverified")
+        if submission_matches:
+            actual_answer = text(reread["properties"].get("回答", {}))
+            actual_target = TARGETS.get(
+                reread["properties"].get("反映先", {}).get("select", {}).get("name")
+            )
+            if (
+                actual_answer != submission["answer"]
+                or actual_target != submission["target"]
+            ):
+                raise Uncertain("notion_memory_native_mirror_unverified")
+            self.store.map("ui_mirror", page_id, submission)

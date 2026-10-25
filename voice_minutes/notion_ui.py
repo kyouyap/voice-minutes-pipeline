@@ -97,12 +97,32 @@ class SimpleMemoryUI:
             kind = node["type"]
             value = node[kind]
             normalized = {"type": kind, "text": text(value)}
-            if kind == "to_do":
-                normalized["checked"] = value.get("checked", False)
             if value.get("children"):
                 normalized["children"] = self._normalize(value["children"])
             values.append(normalized)
         return values
+
+    def _projection_matches(self, actual, expected, fields):
+        # Users may answer a visible frame before a lost POST response is reconciled.
+        # Checkbox values and dedicated input text are mutable; labels/quotes are not.
+        actual, expected = self._normalize(actual), self._normalize(expected)
+
+        def at(nodes, path):
+            for offset, index in enumerate(path):
+                node = nodes[index]
+                if offset < len(path) - 1:
+                    nodes = node.get("children", [])
+            return node
+
+        try:
+            for path in fields.values():
+                a, e = at(actual, path), at(expected, path)
+                if a["type"] != "paragraph" or e["type"] != "paragraph":
+                    return False
+                a["text"] = e["text"]
+        except (IndexError, KeyError):
+            return False
+        return actual == expected
 
     def _prepare(self, values):
         clean = copy.deepcopy(values)
@@ -141,6 +161,12 @@ class SimpleMemoryUI:
 
     def _sync(self, page_id, body, *, question=None, origins=(), profile_person=None):
         clean, controls, fields, anchors = self._prepare(body)
+        origins = tuple(
+            sorted(
+                set(origins)
+                | {rid for control in controls for rid in control.get("origins", [])}
+            )
+        )
         version = fingerprint(
             [
                 clean,
@@ -159,7 +185,7 @@ class SimpleMemoryUI:
         if old.get("digest") == version and old.get("phase") == "sending":
             nodes = [n for n in current if n["id"] not in old["baseline"]]
             tree = self._tree(nodes, origins)
-            if self._normalize(tree) != self._normalize(clean):
+            if not self._projection_matches(tree, clean, fields):
                 raise Uncertain("notion_ui_append_unconfirmed", delay=60)
         else:
             owned = set(old.get("owned_ids", []))
@@ -204,7 +230,7 @@ class SimpleMemoryUI:
                     self.store.map("ui_frame", page_id, {**old, "phase": "prepared"})
                 raise
             tree = self._tree(appended["results"], origins)
-            if self._normalize(tree) != self._normalize(clean):
+            if not self._projection_matches(tree, clean, fields):
                 raise Uncertain("notion_ui_readback_failed", delay=60)
         owned_ids = []
 
@@ -442,7 +468,17 @@ class SimpleMemoryUI:
             ]
             choices = [
                 block(
-                    "to_do", p["name"], control={"kind": "person", "person_id": p["id"]}
+                    "to_do",
+                    p["name"],
+                    control={
+                        "kind": "person",
+                        "person_id": p["id"],
+                        **(
+                            {"origins": [p["origin_source"]["recording_id"]]}
+                            if p.get("origin_source")
+                            else {}
+                        ),
+                    },
                 )
                 for p in people
             ]
@@ -706,6 +742,7 @@ class SimpleMemoryUI:
     @ui_locked
     def poll_answers(self):
         answers = {}
+        answer_origins = {}
         frames = {
             page: frame
             for page, frame in self._frames()
@@ -725,6 +762,7 @@ class SimpleMemoryUI:
                 or q["version"] != frame["question_version"]
                 or q["state"] not in ("pending", "held")
                 or not self._safe(q)
+                or any(not self.store.allowed(rid) for rid in frame["origins"])
             ):
                 self.store.map("ui_poll", page, {**edit, "pending": False})
                 continue
@@ -801,6 +839,9 @@ class SimpleMemoryUI:
             prior = answers.get(q["id"])
             # Conflicting answers on duplicate projections also fail closed.
             answers[q["id"]] = snapshot if prior is None or prior == snapshot else False
+            answer_origins.setdefault(q["id"], set()).update(
+                set(source_recordings(q)) | set(action.get("origins", []))
+            )
             self.store.map("ui_poll", page, {**edit, "pending": True})
             # Checked answers remain pending until the store consumes them. A failed
             # downstream write must see the same action again on the next poll.
@@ -814,6 +855,7 @@ class SimpleMemoryUI:
                     "version": snapshot.question_version,
                     "answer": snapshot.answer,
                     "target": snapshot.target,
+                    "origins": sorted(answer_origins[snapshot.question_id]),
                 },
             )
         return accepted
