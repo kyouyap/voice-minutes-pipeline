@@ -472,3 +472,7 @@ class NotionClient:
         from .publishing import reset_missing_root
 
         return reset_missing_root(self, job_id)
+
+    def publish_revision(self, request, record, *, resume=False):
+        from .revisions import publish_revision
+        return publish_revision(self,request,record,resume=resume)
