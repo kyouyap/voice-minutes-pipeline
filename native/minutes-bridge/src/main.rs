@@ -13,6 +13,7 @@ fn run() -> protocol::Result<serde_json::Value> {
     match req.op.as_str() {
         "analyze" => analysis::analyze(&req),
         "enroll" => analysis::enroll(&req),
+        "revoke_enrollment" => analysis::revoke_enrollment(&req),
         "matches" => analysis::matches(&req),
         "revoke" => voices::revoke(&req.database, req.sample_id.ok_or("missing_sample_id")?),
         _ => Err("unknown_bridge_operation".into()),

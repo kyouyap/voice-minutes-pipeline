@@ -139,6 +139,21 @@ pub fn load(req: &Request, reference: &AnalysisRef) -> Result<Analysis> {
     Ok(analysis)
 }
 
+fn enrollment_key(req: &Request) -> Result<String> {
+    let evidence = req.evidence.as_ref().ok_or("missing_evidence")?;
+    let source = req.source.as_ref().ok_or("missing_source")?;
+    let feedback = req.feedback_id.as_ref().ok_or("missing_feedback")?;
+    if source.recording_id != evidence.analysis.recording_id { return Err("invalid_confirmation_source".into()); }
+    let fingerprint = hash_bytes(&serde_json::to_vec(&json!({"scope": req.scope, "feedback": feedback,
+        "source": source.recording_id, "asr": source.asr_hash, "source_ids": source.source_ids,
+        "spans": evidence.spans, "analysis": evidence.analysis.analysis_hash, "model": evidence.analysis.model_id}))?);
+    Ok(format!("vmp:{fingerprint}"))
+}
+
+pub fn revoke_enrollment(req: &Request) -> Result<Value> {
+    voices::revoke_key(&req.database, &enrollment_key(req)?)
+}
+
 pub fn enroll(req: &Request) -> Result<Value> {
     let evidence = req.evidence.as_ref().ok_or("missing_evidence")?;
     let source = req.source.as_ref().ok_or("missing_source")?;
@@ -164,10 +179,8 @@ pub fn enroll(req: &Request) -> Result<Value> {
         Err(error) => return Err(error.into()),
     };
     let person = req.person_id.clone().ok_or("missing_person")?;
-    let feedback = req.feedback_id.as_ref().ok_or("missing_feedback")?;
-    let fingerprint = hash_bytes(&serde_json::to_vec(&json!({"scope": req.scope, "feedback": feedback,
-        "source": source.recording_id, "asr": source.asr_hash, "source_ids": source.source_ids,
-        "spans": evidence.spans, "analysis": evidence.analysis.analysis_hash, "model": solo.model_id}))?);
+    if solo.model_id != analysis.model_id { return Err("embedding_model_changed".into()); }
+    let key = enrollment_key(req)?;
     let input = voice::VoiceSampleInput {
         person_slug: person, name: req.name.clone().ok_or("missing_name")?, embedding: solo.embedding,
         model_id: solo.model_id, trust_class: voice::TrustClass::ManuallyConfirmed,
@@ -176,7 +189,7 @@ pub fn enroll(req: &Request) -> Result<Value> {
         quality_json: Some(serde_json::to_string(&solo.quality)?), similarity: None, top2_margin: None,
         threshold_version: None, sensitivity: req.scope.clone(), created_at: None,
     };
-    let mut result = voices::insert_confirmed(&req.database, input, &format!("vmp:{fingerprint}"))?;
+    let mut result = voices::insert_confirmed(&req.database, input, &key)?;
     result["accepted"] = json!(!result["revoked"].as_bool().unwrap_or(true));
     Ok(result)
 }

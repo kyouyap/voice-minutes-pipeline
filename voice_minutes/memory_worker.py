@@ -194,6 +194,10 @@ class MemoryWorker:
             for d in store.decisions(recording, source.asr_hash)
             if d["state"] == "confirmed"
         }
+        current_people = {p["id"]: p for p in store.people()}
+        for d in confirmed.values():
+            if d["person_id"] in current_people:
+                d["display_name"] = current_people[d["person_id"]]["name"]
         decisions = tuple(
             SpeakerDecision(
                 **{
@@ -264,7 +268,7 @@ class MemoryWorker:
                 if (
                     old
                     and old.get("analysis_hash") == analysis_ref.analysis_hash
-                    and old["state"] in ("accepted", "held")
+                    and (old["state"] in ("accepted", "held") or old.get("rebind_name"))
                 ):
                     continue
                 qid = store.freeze_question(question)
@@ -443,11 +447,16 @@ class MemoryWorker:
                 continue
             try:
                 result = self.store.accept_feedback(snapshot)
-            except ValueError:
+            except ValueError as error:
                 result = {
                     "state": "reconfirm",
                     "message": "候補の表記、または人物の短い名前・呼び名で回答してください。",
                 }
+                if str(error) == "person_choice_refresh_required":
+                    self._refresh_person_choice(question, snapshot.answer.strip())
+                    result["message"] = (
+                        "同じ呼び名の登録があるため、新しい確認行で既存の人物か別の人かを選んでください。"
+                    )
             self.notion.set_result(
                 snapshot.question_id,
                 {
@@ -459,6 +468,36 @@ class MemoryWorker:
             )
         for row in getattr(self.notion, "requests", []):
             self._receive_request(row)
+
+    def _refresh_person_choice(self, question, name):
+        value = {
+            k: v for k, v in question.items() if k not in ("id", "version", "state")
+        }
+        people = [
+            p
+            for p in self.store.people()
+            if p["identity_state"] == "confirmed" and p["name"] == name
+        ]
+        choices = dict(question.get("choices", {}))
+        for index, person in enumerate(people):
+            label = (
+                "登録済みの" + name + (f"（{index + 1}）" if len(people) > 1 else "")
+            )
+            choices[label] = person["id"]
+        alternative = "別の人として「" + name + "」を登録"
+        value.update(
+            choices=choices,
+            new_person_answers={alternative: name},
+            rebind_name=name,
+            reason="同じ呼び名の人物がすでに登録されています。候補に表示した登録済みの人物か、別の人として登録するかを回答してください。",
+            candidates=[*choices, alternative],
+        )
+        with self.store.transaction():
+            current = self.store.get_question(question["id"])
+            if not current or current["version"] != question["version"]:
+                return
+            self.store.freeze_question(value)
+        self.notion.project_pending()
 
     def _receive_request(self, row):
         from .notion_memory import text
@@ -663,6 +702,7 @@ class MemoryWorker:
 
     def run_one_outbox(self, now):
         refresh_private(self.cfg, self.state)
+        self.quarantine_private_voices()
         rows = self.store.pending_outbox(now)
         if not rows:
             return False
@@ -787,6 +827,57 @@ class MemoryWorker:
                 self._person_voice_state(pid, "active" if active else "revoked")
 
     def quarantine_private_voices(self):
+        refresh_private(self.cfg, self.state)
+        # Native insertion can commit before Python records its returned sample ID.
+        # Recover by the original immutable enrollment payload even for filtered/superseded outbox rows.
+        for row in self.state.db.execute(
+            "SELECT * FROM memory_outbox WHERE scope='normal'"
+        ).fetchall():
+            payload = json.loads(row["payload"])
+            question = payload.get("question", {})
+            if question.get("kind") != "person" or not question.get("evidence"):
+                continue
+            private = not self.store.allowed(question["source"]["recording_id"])
+            history = [
+                h
+                for h in self.store.feedback_history(question["id"])
+                if h["result"]["state"] == "accepted"
+            ]
+            obsolete = row["state"] == "superseded" or bool(
+                history and history[-1]["id"] != row["id"]
+            )
+            if not (private or obsolete) or self.store.mapping(
+                "enrollment_cleanup", row["id"]
+            ):
+                continue
+            value = question["evidence"]
+            source = SourceRef(
+                **{
+                    **question["source"],
+                    "source_ids": tuple(question["source"]["source_ids"]),
+                }
+            )
+            evidence = AudioEvidence(
+                AnalysisRef(**value["analysis"]),
+                value["track_id"],
+                tuple(tuple(s) for s in value["spans"]),
+            )
+            result = self.bridge.revoke_enrollment(
+                source, evidence, feedback_id=row["id"], scope="normal"
+            )
+            for sample in result["sample_ids"]:
+                self._revoke_sample(str(sample))
+            with self.store.transaction():
+                if private:
+                    self.state.db.execute(
+                        "UPDATE memory_outbox SET state='blocked',result=? WHERE scope='normal' AND id=?",
+                        (encoded({"error_code": "memory_private_egress"}), row["id"]),
+                    )
+                self.store.map(
+                    "enrollment_cleanup",
+                    row["id"],
+                    {"sample_ids": result["sample_ids"]},
+                )
         rows = self.state.db.execute(
             "SELECT v.sample_id,o.payload FROM memory_voice_links v JOIN memory_outbox o ON "
             "v.scope=o.scope AND v.feedback_id=o.id WHERE v.scope=? AND v.active=1",
@@ -836,6 +927,11 @@ class MemoryWorker:
                     else ""
                 ),
             )
+            with self.store.transaction():
+                self.state.db.execute(
+                    "UPDATE memory_outbox SET result=? WHERE scope='normal' AND id=?",
+                    (encoded(result), ref),
+                )
             self.notion.set_result(result["question_id"], result)
 
     def run_one_revision(self, now):
@@ -847,19 +943,49 @@ class MemoryWorker:
         ).fetchall()
         if not rows:
             return False
-        job = {**dict(rows[0]), **json.loads(rows[0]["data"])}
-        if not self.store.allowed(job["recording_id"]):
-            return False
-        original = self._row(job["recording_id"])
-        if original["stage"] != "done":
-            return False
-        for ref in job["dependency_refs"]:
-            pending = self.state.db.execute(
-                "SELECT 1 FROM memory_outbox WHERE scope='normal' AND id=? AND state!='done'",
-                (ref,),
+        progressed = False
+        job = None
+        for candidate in rows:
+            selected = {**dict(candidate), **json.loads(candidate["data"])}
+            code = None
+            if not self.store.allowed(selected["recording_id"]):
+                code = "revision_local_only"
+            original_row = self.state.db.execute(
+                "SELECT * FROM jobs WHERE id=?", (selected["recording_id"],)
             ).fetchone()
-            if pending:
-                return False
+            if not original_row:
+                code = "revision_original_missing"
+            dependencies = [
+                self.state.db.execute(
+                    "SELECT state FROM memory_outbox WHERE scope='normal' AND id=?",
+                    (ref,),
+                ).fetchone()
+                for ref in selected["dependency_refs"]
+            ]
+            if any(d and d[0] in ("blocked", "superseded") for d in dependencies):
+                code = "revision_feedback_blocked"
+            if code:
+                with self.store.transaction():
+                    self.state.db.execute(
+                        "UPDATE memory_revisions SET state='blocked',result=? WHERE scope='normal' AND id=?",
+                        (encoded({"error_code": code}), selected["id"]),
+                    )
+                progressed = True
+                continue
+            if original_row["stage"] != "done" or any(
+                d and d[0] != "done" for d in dependencies
+            ):
+                with self.store.transaction():
+                    self.state.db.execute(
+                        "UPDATE memory_revisions SET next_attempt=? WHERE scope='normal' AND id=?",
+                        (now + 60, selected["id"]),
+                    )
+                continue
+            job = selected
+            original = dict(original_row)
+            break
+        if job is None:
+            return progressed
         request = RevisionRequest(
             **{k: job[k] for k in RevisionRequest.__dataclass_fields__}
         )

@@ -101,6 +101,24 @@ class MemoryStoreTests(unittest.TestCase):
                     "DELETE FROM memory_questions; DELETE FROM memory_question_versions;"
                 )
 
+    def test_returning_to_an_older_answer_creates_a_new_feedback_generation(self):
+        store = self.store()
+        qid = self.question(store)
+        first = store.accept_feedback(self.feedback(store, qid, "兄"))
+        second = store.accept_feedback(self.feedback(store, qid, "友人"))
+        third = store.accept_feedback(self.feedback(store, qid, "兄"))
+        self.assertNotIn(
+            third["feedback_id"], (first["feedback_id"], second["feedback_id"])
+        )
+        self.assertEqual(
+            store.decisions("recording-a", "asr-a")[0]["display_name"], "兄"
+        )
+        self.assertEqual(len(store.feedback_history(qid)), 3)
+        self.assertEqual(
+            store.accept_feedback(self.feedback(store, qid, "兄"))["feedback_id"],
+            third["feedback_id"],
+        )
+
     def test_scopes_never_leak_people_rules_or_source_excerpts(self):
         normal = self.store()
         local = self.store("local")

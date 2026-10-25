@@ -178,8 +178,275 @@ class FixtureBridge:
                 row["revoked"] = True
         return {"sample_id": sample_id, "revoked": True}
 
+    def revoke_enrollment(self, source, evidence, *, feedback_id, scope):
+        row = self.enrollments.get(feedback_id)
+        if row and row["scope"] == scope:
+            row["revoked"] = True
+            return {"sample_ids": [row["sample_id"]]}
+        return {"sample_ids": []}
+
 
 class MemoryFlowTests(unittest.TestCase):
+    def test_crash_after_native_insert_is_quarantined_without_a_python_voice_link(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        rid = self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        self.answer(self.question(), "自分")
+        worker.poll_feedback(1000)
+
+        def crash():
+            raise SystemExit("simulated process death after native commit")
+
+        self.bridge.after_enroll = crash
+        with self.assertRaises(SystemExit):
+            worker.run_one_outbox(1000)
+        self.assertEqual(
+            self.state.db.execute("SELECT COUNT(*) FROM memory_voice_links").fetchone()[
+                0
+            ],
+            0,
+        )
+        self.assertEqual(len(self.bridge.enrollments), 1)
+        atomic_json(
+            self.cfg.inbox / "local-only/intent.wav.ready.json",
+            {"sha256": rid, "recorded_at": "2026-10-25T10:00:00+09:00"},
+        )
+        resumed = self.worker()
+        resumed.quarantine_private_voices()
+        self.assertFalse(
+            [v for v in self.bridge.enrollments.values() if not v.get("revoked")]
+        )
+        self.assertEqual(self.store.pending_outbox(1400), [])
+
+    def test_orphaned_native_insert_is_revoked_when_its_answer_is_superseded(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        question = self.question()
+        self.answer(question, "兄")
+        worker.poll_feedback(1000)
+
+        def crash():
+            raise SystemExit("simulated native commit")
+
+        self.bridge.after_enroll = crash
+        with self.assertRaises(SystemExit):
+            worker.run_one_outbox(1000)
+        self.answer(question, "友人")
+        worker.poll_feedback(1400)
+        resumed = self.worker()
+        resumed.run_one_outbox(1400)
+        active = [v for v in self.bridge.enrollments.values() if not v.get("revoked")]
+        friend = next(p for p in self.store.people() if p["name"] == "友人")
+        self.assertEqual([v["person_id"] for v in active], [friend["id"]])
+
+    def test_repoll_keeps_the_verified_applied_state_and_completion_message(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        question = self.question()
+        self.answer(question, "兄")
+        self.drain(worker, 1000)
+        row = self.http.memory.pages[
+            self.store.mapping("question", question["id"])["id"]
+        ]
+        before = json.loads(json.dumps(row["properties"]))
+        self.assertEqual(before["状態"]["select"]["name"], "反映済み")
+        worker.poll_feedback(1400)
+        self.assertEqual(row["properties"]["状態"], before["状態"])
+        self.assertEqual(row["properties"]["結果"], before["結果"])
+
+    def test_profile_rename_revises_confirmed_speaker_names_on_the_same_page(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        rid = self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        question = self.question()
+        self.answer(question, "兄")
+        self.drain(worker, 1000)
+        pid = self.store.decisions(rid, question["source"]["asr_hash"])[0]["person_id"]
+        qid = self.store.freeze_question(
+            {
+                "key": "rename-person",
+                "kind": "profile_name",
+                "person_id": pid,
+                "new_name": "太郎",
+                "source": question["source"],
+                "representatives": question["representatives"],
+            }
+        )
+        self.store.accept_feedback(
+            FeedbackSnapshot(
+                qid, self.store.get_question(qid)["version"], "はい", apply=True
+            )
+        )
+        worker.run_one_outbox(1400)
+        worker.run_one_revision(1400)
+        body = "\n".join(self.http.publication.text(p.state.rows()[0]["notion_id"]))
+        self.assertIn("太郎: ", body)
+        self.assertNotIn("兄: ", body)
+        self.assertEqual(
+            self.store.decisions(rid, question["source"]["asr_hash"])[0]["person_id"],
+            pid,
+        )
+
+    def test_a_private_or_waiting_revision_cannot_starve_another_recording(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        first = self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        second = self.add_audio("今日は旅行の話をする。友人の予定を考える。", 2)
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        for obstacle in ("private", "unfinished", "blocked_feedback"):
+            with self.subTest(obstacle=obstacle):
+                self.state.db.execute("DELETE FROM memory_revisions")
+                self.state.db.execute("DELETE FROM private_intents")
+                self.state.update(first, stage="done")
+                dependencies = ()
+                if obstacle == "blocked_feedback":
+                    self.state.db.execute(
+                        "INSERT OR REPLACE INTO memory_outbox(scope,id,kind,state,payload) VALUES('normal','blocked-fixture','feedback','blocked','{}')"
+                    )
+                    dependencies = ("blocked-fixture",)
+                a = self.store.queue_revision(
+                    first, "first-" + obstacle, "correction", dependencies
+                )
+                b = self.store.queue_revision(
+                    second, "second-" + obstacle, "correction"
+                )
+                if obstacle == "private":
+                    self.state.db.execute(
+                        "INSERT INTO private_intents VALUES(?)", (first,)
+                    )
+                if obstacle == "unfinished":
+                    self.state.update(first, stage="transcribed")
+                worker.run_one_revision(1400)
+                self.assertEqual(
+                    self.state.db.execute(
+                        "SELECT state FROM memory_revisions WHERE id=?", (b,)
+                    ).fetchone()[0],
+                    "done",
+                )
+                if obstacle != "unfinished":
+                    self.assertEqual(
+                        self.state.db.execute(
+                            "SELECT state FROM memory_revisions WHERE id=?", (a,)
+                        ).fetchone()[0],
+                        "blocked",
+                    )
+
+    def test_later_same_name_answer_requires_an_explicit_frozen_person_choice(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        first = self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        second = self.add_audio("今日は旅行の話をする。友人の予定を考える。", 2)
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        questions = {
+            q["source"]["recording_id"]: q
+            for q in self.store.questions()
+            if q["kind"] == "person"
+        }
+        self.answer(questions[first], "兄")
+        self.answer(questions[second], "兄")
+        worker.poll_feedback(1000)
+        brothers = [
+            p
+            for p in self.store.people()
+            if p["name"] == "兄" and p["identity_state"] == "confirmed"
+        ]
+        self.assertEqual(len(brothers), 1)
+        refreshed = self.store.get_question(questions[second]["id"])
+        self.assertNotEqual(refreshed["version"], questions[second]["version"])
+        self.assertTrue(refreshed["new_person_answers"])
+        choice = next(
+            k for k, v in refreshed["choices"].items() if v == brothers[0]["id"]
+        )
+        row = self.http.memory.pages[
+            self.store.mapping("question", refreshed["id"])["id"]
+        ]
+        row["properties"]["回答"] = {
+            "rich_text": [{"type": "text", "text": {"content": choice}}]
+        }
+        row["properties"]["反映する"] = {"checkbox": True}
+        worker.poll_feedback(1400)
+        self.assertEqual(
+            {
+                d["person_id"]
+                for d in self.store.decisions(second, refreshed["source"]["asr_hash"])
+            },
+            {brothers[0]["id"]},
+        )
+
+    def test_an_explicit_different_person_choice_does_not_merge_same_names(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        first = self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        second = self.add_audio("今日は旅行の話をする。友人の予定を考える。", 2)
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        questions = {
+            q["source"]["recording_id"]: q
+            for q in self.store.questions()
+            if q["kind"] == "person"
+        }
+        self.answer(questions[first], "兄")
+        self.answer(questions[second], "兄")
+        worker.poll_feedback(1000)
+        refreshed = self.store.get_question(questions[second]["id"])
+        choice = next(iter(refreshed["new_person_answers"]))
+        row = self.http.memory.pages[
+            self.store.mapping("question", refreshed["id"])["id"]
+        ]
+        row["properties"]["回答"] = {
+            "rich_text": [{"type": "text", "text": {"content": choice}}]
+        }
+        row["properties"]["反映する"] = {"checkbox": True}
+        worker.poll_feedback(1400)
+        brothers = [
+            p
+            for p in self.store.people()
+            if p["name"] == "兄" and p["identity_state"] == "confirmed"
+        ]
+        self.assertEqual(len(brothers), 2)
+        self.assertNotEqual(
+            self.store.decisions(first, questions[first]["source"]["asr_hash"])[0][
+                "person_id"
+            ],
+            self.store.decisions(second, refreshed["source"]["asr_hash"])[0][
+                "person_id"
+            ],
+        )
+
+    def test_name_rebinding_cannot_replace_a_newer_question_version(self):
+        worker = self.worker()
+        p = self.pipeline(worker)
+        self.add_audio("仕事を変えたい。家族の予定を相談する。")
+        p.scan(1)
+        p.scan(2)
+        p.tick(3)
+        old = self.question()
+        new = {k: v for k, v in old.items() if k not in ("id", "version", "state")}
+        new["conditions"] = {"contains": "更新された確認条件"}
+        self.store.freeze_question(new)
+        version = self.store.get_question(old["id"])["version"]
+        worker._refresh_person_choice(old, "兄")
+        self.assertEqual(self.store.get_question(old["id"])["version"], version)
+
     def test_a_new_recording_projects_its_candidate_profile_and_question_relation(self):
         worker = self.worker()
         p = self.pipeline(worker)

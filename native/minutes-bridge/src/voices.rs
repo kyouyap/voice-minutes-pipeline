@@ -63,3 +63,16 @@ pub fn revoke(db: &Path, id: i64) -> Result<Value> {
     voice::revoke_voice_sample(&conn, id)?;
     Ok(json!({"sample_id": id, "revoked": true}))
 }
+
+pub fn revoke_key(db: &Path, key: &str) -> Result<Value> {
+    if !db.exists() { return Ok(json!({"sample_ids": []})); }
+    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(db.with_extension("lock"))?;
+    lock.lock_exclusive()?;
+    let conn = voice::open_db_at(db)?;
+    let mut query = conn.prepare("SELECT id FROM voice_samples WHERE capture_source=?1 ORDER BY id")?;
+    let ids = query.query_map([key], |r| r.get::<_, i64>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for id in &ids { voice::revoke_voice_sample(&conn, *id)?; }
+    Ok(json!({"sample_ids": ids}))
+}

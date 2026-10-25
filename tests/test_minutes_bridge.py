@@ -7,6 +7,7 @@ import unittest
 import sys
 import threading
 import time
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +19,28 @@ except ImportError:
 
 
 class MinutesBridgeTests(unittest.TestCase):
+    def test_revoking_an_interrupted_enrollment_needs_no_audio_or_asr(self):
+        bridge = self.bridge()
+        source = SourceRef(self.audio_hash, "asr-a", ("S1",))
+        evidence = AudioEvidence(
+            AnalysisRef(self.audio_hash, "old-analysis", "old-model", "missing.json"),
+            "track",
+            ((1.0, 9.0),),
+        )
+        with patch.object(
+            bridge, "_request", return_value={"sample_ids": ["1"]}
+        ) as request:
+            self.audio.unlink()
+            result = bridge.revoke_enrollment(
+                source, evidence, feedback_id="feedback-a", scope="normal"
+            )
+        self.assertEqual(result["sample_ids"], ["1"])
+        self.assertEqual(request.call_args.kwargs["op"], "revoke_enrollment")
+        self.assertEqual(
+            request.call_args.kwargs["evidence"]["analysis"]["analysis_hash"],
+            "old-analysis",
+        )
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

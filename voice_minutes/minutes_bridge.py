@@ -153,6 +153,17 @@ class MinutesBridge:
             feedback_id=feedback_id,
         )
 
+    def revoke_enrollment(self, source, evidence, *, feedback_id, scope):
+        # Recompute the native idempotency key from the immutable request, without
+        # reading source audio/ASR or loading models after an interrupted insertion.
+        return self._request(
+            scope,
+            op="revoke_enrollment",
+            source=asdict(source),
+            evidence=asdict(evidence),
+            feedback_id=feedback_id,
+        )
+
     def matches(
         self, analysis: AnalysisRef, *, policy: VoicePolicy, scope: Scope
     ) -> list[dict]:

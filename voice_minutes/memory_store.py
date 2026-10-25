@@ -324,6 +324,9 @@ class MemoryStore:
 
     def _resolve_answer(self, question, answer, feedback_id):
         people = {p["id"]: p for p in self.people()}
+        explicit_new = answer in question.get("new_person_answers", {})
+        if explicit_new:
+            answer = question["new_person_answers"][answer]
         owners = [p for p in people.values() if p.get("is_owner")]
         if (
             answer
@@ -343,7 +346,7 @@ class MemoryStore:
         ):
             return owners[0]["id"], owners[0]["name"]
         choices = question.get("choices", {})
-        if answer in choices:
+        if not explicit_new and answer in choices:
             pid = choices[answer]
             if pid not in people:
                 raise ValueError("stale_person_choice")
@@ -351,7 +354,7 @@ class MemoryStore:
         exact = [
             p
             for p in people.values()
-            if p["id"] in choices.values() and p["name"] == answer
+            if not explicit_new and p["id"] in choices.values() and p["name"] == answer
         ]
         if len(exact) == 1:
             return exact[0]["id"], exact[0]["name"]
@@ -367,7 +370,20 @@ class MemoryStore:
             answer = suggestion
         if not answer or len(answer) > 80 or any(c in answer for c in "\n\r{}[]"):
             raise ValueError("person_answer_requires_short_name")
-        if original["identity_state"] == "confirmed" and original["name"] != answer:
+        if (
+            not explicit_new
+            and original["identity_state"] == "confirmed"
+            and original["name"] == answer
+        ):
+            return original["id"], answer
+        if not explicit_new and any(
+            p["identity_state"] == "confirmed" and p["name"] == answer
+            for p in people.values()
+        ):
+            raise ValueError("person_choice_refresh_required")
+        if original["identity_state"] == "confirmed" and (
+            original["name"] != answer or explicit_new
+        ):
             pid = "person-" + feedback_id[-24:]
             self.db.execute(
                 "INSERT OR IGNORE INTO memory_people VALUES(?,?,?,?)",
@@ -390,6 +406,10 @@ class MemoryStore:
         return pid, answer
 
     def accept_feedback(self, snapshot: FeedbackSnapshot):
+        with self.transaction():
+            return self._accept_feedback(snapshot)
+
+    def _accept_feedback(self, snapshot: FeedbackSnapshot):
         question = self.get_question(snapshot.question_id)
         if not snapshot.apply:
             return {"state": "ignored"}
@@ -404,12 +424,18 @@ class MemoryStore:
             and current["analysis_hash"] != question["analysis_hash"]
         ):
             return {"state": "reconfirm"}
-        fid = "feedback-" + fingerprint([self.scope, dataclasses.asdict(snapshot)])
-        prior = self.db.execute(
-            "SELECT data FROM memory_feedback WHERE scope=? AND id=?", (self.scope, fid)
-        ).fetchone()
-        if prior:
-            return json.loads(prior[0])["result"]
+        history = self.feedback_history(question["id"])
+        latest = history[-1] if history else None
+        if latest and latest["snapshot"] == dataclasses.asdict(snapshot):
+            work = self.db.execute(
+                "SELECT result FROM memory_outbox WHERE scope=? AND id=?",
+                (self.scope, latest["id"]),
+            ).fetchone()
+            current = json.loads(work[0]) if work else {}
+            return current if current.get("state") else latest["result"]
+        fid = "feedback-" + fingerprint(
+            [self.scope, dataclasses.asdict(snapshot), latest["id"] if latest else None]
+        )
         answer = snapshot.answer.strip()
         if not answer:
             return {"state": "unanswered"}
@@ -644,7 +670,7 @@ class MemoryStore:
         return [
             {"id": r["id"], **json.loads(r["data"])}
             for r in self.db.execute(
-                "SELECT * FROM memory_feedback WHERE scope=? AND question_id=? ORDER BY created_at,id",
+                "SELECT * FROM memory_feedback WHERE scope=? AND question_id=? ORDER BY rowid",
                 (self.scope, qid),
             )
         ]
