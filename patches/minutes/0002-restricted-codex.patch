@@ -1,0 +1,446 @@
+diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
+--- a/crates/core/src/summarize.rs
++++ b/crates/core/src/summarize.rs
+@@ -1858,6 +1858,7 @@
+     prompt: &str,
+     screen_files: &[std::path::PathBuf],
+     lean: bool,
++    model: Option<&str>,
+ ) -> Result<AgentInvocation, Box<dyn std::error::Error>> {
+     if matches_agent_binary(agent_cmd, "claude") {
+         // Reject the contradictory combination outright rather than letting a
+@@ -1912,18 +1913,71 @@
+     }
+ 
+     if matches_agent_binary(agent_cmd, "codex") {
+-        // `--skip-git-repo-check`: summarization runs read-only in the meeting /
+-        // job directory, which is not a git repo. Without this, Codex refuses to
+-        // start ("not inside a trusted directory") and the summary silently
+-        // degrades. The sandbox stays `-s read-only`, so the bypass grants no
+-        // write access.
+         let mut args = vec![
+             "exec".to_string(),
+-            "-".to_string(),
+-            "-s".to_string(),
++            "--ignore-user-config".to_string(),
++            "--ignore-rules".to_string(),
++            "--strict-config".to_string(),
++            "--skip-git-repo-check".to_string(),
++            "--ephemeral".to_string(),
++            "--sandbox".to_string(),
+             "read-only".to_string(),
+-            "--skip-git-repo-check".to_string(),
++            "--color".to_string(),
++            "never".to_string(),
++            "-c".to_string(),
++            "approval_policy=\"never\"".to_string(),
++            "-c".to_string(),
++            "web_search=\"disabled\"".to_string(),
+         ];
++        for name in [
++            "shell_tool",
++            "unified_exec",
++            "multi_agent",
++            "multi_agent_v2",
++            "view_image",
++            "image_generation",
++            "apps",
++            "plugins",
++            "remote_plugin",
++            "hooks",
++            "memories",
++            "chronicle",
++            "code_mode",
++            "code_mode_host",
++            "browser_use",
++            "browser_use_external",
++            "browser_use_full_cdp_access",
++            "computer_use",
++            "in_app_browser",
++            "in_app_chat",
++            "in_app_voice",
++            "in_app_dictation",
++            "in_app_local_automation",
++            "skill_search",
++            "skill_mcp_dependency_install",
++            "tool_suggest",
++            "auth_elicitation",
++            "tool_call_mcp_elicitation",
++            "realtime_conversation",
++            "sleep_tool",
++            "artifact",
++            "goals",
++        ] {
++            args.extend(["-c".to_string(), format!("features.{name}=false")]);
++        }
++        for setting in [
++            "features.skip_host_skill_discovery=true",
++            "cloud.skills.enabled=false",
++            "skills.include_instructions=false",
++            "tools.update_plan.enabled=false",
++            "tools.experimental_request_user_input.enabled=false",
++        ] {
++            args.extend(["-c".to_string(), setting.to_string()]);
++        }
++        if let Some(model) = model {
++            args.extend(["--model".to_string(), model.to_string()]);
++        }
++        args.push("-".to_string());
+         // Screenshots ride along as native image attachments (`--image` on
+         // `codex exec`) rather than file-read instructions — deterministic, and
+         // it works regardless of the read-only sandbox's filesystem view.
+@@ -2211,7 +2265,15 @@
+         &system,
+         &agent_cmd,
+         timeout,
+-        |prompt, screens, remaining| run_summary_agent_call(&agent_cmd, prompt, screens, remaining),
++        |prompt, screens, remaining| {
++            run_summary_agent_call(
++                &agent_cmd,
++                prompt,
++                screens,
++                config.summarization.agent_model.as_deref(),
++                remaining,
++            )
++        },
+     )
+ }
+ 
+@@ -2407,10 +2469,11 @@
+     agent_cmd: &str,
+     prompt: &str,
+     selected_screens: &[std::path::PathBuf],
++    model: Option<&str>,
+     timeout: std::time::Duration,
+ ) -> Result<String, Box<dyn std::error::Error>> {
+     use std::io::Write;
+-    let invocation = prepare_agent_invocation(agent_cmd, prompt, selected_screens, false)?;
++    let invocation = prepare_agent_invocation(agent_cmd, prompt, selected_screens, false, model)?;
+     let cleanup_path = invocation.cleanup_path.clone();
+ 
+     // AIDEV-NOTE: Use Stdio::null() when no stdin payload is needed (e.g. pi, opencode
+@@ -2573,7 +2636,7 @@
+     cwd: Option<&std::path::Path>,
+     timeout: std::time::Duration,
+ ) -> Result<String, String> {
+-    let mut invocation = prepare_agent_invocation(agent_cmd, prompt, &[], false)
++    let mut invocation = prepare_agent_invocation(agent_cmd, prompt, &[], false, None)
+         .map_err(|e| format!("could not build the agent invocation: {e}"))?;
+     // Ahead of the built-in arguments, because those end in a positional.
+     // Without a non-interactive permission posture here an agent stops on its
+@@ -3502,7 +3565,7 @@
+     agent_cmd: &str,
+     timeout: std::time::Duration,
+ ) -> Result<String, Box<dyn std::error::Error>> {
+-    let invocation = prepare_agent_invocation(agent_cmd, prompt, &[], false)?;
++    let invocation = prepare_agent_invocation(agent_cmd, prompt, &[], false, None)?;
+     let cleanup_path = invocation.cleanup_path.clone();
+     let result = (|| {
+         let mut command = crate::bounded_child::BoundedCommand::new(&invocation.cmd);
+@@ -3820,7 +3883,13 @@
+     let agent_cmd = resolve_agent_path(&agent_cmd);
+     // Speaker mapping runs the agent in `lean` mode (no MCP, no tools): #382.
+     // Lean is text-only — no screen_files by design (see prepare_agent_invocation).
+-    let invocation = prepare_agent_invocation(&agent_cmd, prompt, &[], true)?;
++    let invocation = prepare_agent_invocation(
++        &agent_cmd,
++        prompt,
++        &[],
++        true,
++        config.summarization.agent_model.as_deref(),
++    )?;
+     let cleanup_path = invocation.cleanup_path.clone();
+     // Same fix as summarize_with_agent_impl_timeout (#288): file-arg agents
+     // (pi, opencode) have no stdin payload, and an unclosed piped stdin makes
+@@ -4940,12 +5009,16 @@
+     fn prepare_agent_invocation_for_codex_skips_git_repo_check() {
+         // Regression: summaries run in a non-repo job dir; without the bypass
+         // Codex refuses to start and the summary degrades.
+-        let invocation = prepare_agent_invocation("codex", "sensitive prompt", &[], false).unwrap();
++        let invocation =
++            prepare_agent_invocation("codex", "sensitive prompt", &[], false, None).unwrap();
+         assert_eq!(invocation.cmd, "codex");
+-        assert_eq!(
+-            invocation.args,
+-            vec!["exec", "-", "-s", "read-only", "--skip-git-repo-check"]
+-        );
++        assert!(invocation
++            .args
++            .contains(&"--ignore-user-config".to_string()));
++        assert!(invocation.args.contains(&"--ignore-rules".to_string()));
++        assert!(invocation
++            .args
++            .contains(&"features.shell_tool=false".to_string()));
+         assert_eq!(
+             invocation.stdin_payload.as_deref(),
+             Some("sensitive prompt".as_bytes())
+@@ -4954,10 +5027,60 @@
+     }
+ 
+     #[test]
++    fn restricted_codex_model_applies_to_summary_and_speakers() {
++        for lean in [false, true] {
++            let invocation = prepare_agent_invocation(
++                "/test/codex",
++                "fictional input",
++                &[],
++                lean,
++                Some("test-model"),
++            )
++            .unwrap();
++            assert!(invocation
++                .args
++                .windows(2)
++                .any(|a| a == ["--model", "test-model"]));
++            assert!(invocation
++                .args
++                .windows(2)
++                .any(|a| a == ["--sandbox", "read-only"]));
++            for setting in [
++                "features.shell_tool=false",
++                "features.apps=false",
++                "features.plugins=false",
++                "features.memories=false",
++                "cloud.skills.enabled=false",
++                "skills.include_instructions=false",
++                "web_search=\"disabled\"",
++                "approval_policy=\"never\"",
++            ] {
++                assert!(invocation.args.contains(&setting.to_string()), "{setting}");
++            }
++            for flag in [
++                "--ignore-user-config",
++                "--ignore-rules",
++                "--strict-config",
++                "--ephemeral",
++            ] {
++                assert!(invocation.args.contains(&flag.to_string()));
++            }
++            assert_eq!(
++                invocation.stdin_payload.as_deref(),
++                Some("fictional input".as_bytes())
++            );
++            assert!(!invocation
++                .args
++                .iter()
++                .any(|a| a.contains("fictional input")));
++        }
++    }
++
++    #[test]
+     fn prepare_agent_invocation_claude_lean_disables_mcp_and_tools() {
+         // #382: speaker mapping must run claude with no MCP servers and no tools so
+         // it can't hang on MCP/tool init. Non-lean keeps the plain `-p -` form.
+-        let lean = prepare_agent_invocation("claude", "p", &[], true).unwrap();
++        let lean = prepare_agent_invocation("claude", "p", &[], true, None).unwrap();
+         assert!(lean.args.iter().any(|a| a == "--strict-mcp-config"));
+         assert!(lean.args.iter().any(|a| a == "--mcp-config"));
+         assert!(lean.args.iter().any(|a| a == "{\"mcpServers\":{}}"));
+@@ -4967,7 +5090,7 @@
+             .any(|w| w[0] == "--tools" && w[1].is_empty()));
+         assert!(lean.args.iter().any(|a| a == "-")); // prompt still on stdin
+ 
+-        let plain = prepare_agent_invocation("claude", "p", &[], false).unwrap();
++        let plain = prepare_agent_invocation("claude", "p", &[], false, None).unwrap();
+         assert_eq!(plain.args, vec!["-p", "-"]);
+         assert!(!plain.args.iter().any(|a| a == "--strict-mcp-config"));
+     }
+@@ -5169,14 +5292,15 @@
+         let screen = dir.path().join("screen-0001-0030s.png");
+         std::fs::write(&screen, b"png").unwrap();
+ 
+-        let err = prepare_agent_invocation("claude", "p", std::slice::from_ref(&screen), true)
+-            .err()
+-            .expect("lean + screens must be rejected");
++        let err =
++            prepare_agent_invocation("claude", "p", std::slice::from_ref(&screen), true, None)
++                .err()
++                .expect("lean + screens must be rejected");
+         assert!(err.to_string().contains("lean mode cannot be combined"));
+ 
+         // Nonexistent paths deliver nothing, so lean stays valid with them.
+         let ghost = vec![std::path::PathBuf::from("/nope/x.png")];
+-        assert!(prepare_agent_invocation("claude", "p", &ghost, true).is_ok());
++        assert!(prepare_agent_invocation("claude", "p", &ghost, true, None).is_ok());
+     }
+ 
+     #[test]
+@@ -5185,7 +5309,7 @@
+         // workspace ("not running in a trusted directory"), so the non-repo
+         // job dir degraded summaries until --skip-trust was passed.
+         let invocation =
+-            prepare_agent_invocation("gemini", "sensitive prompt", &[], false).unwrap();
++            prepare_agent_invocation("gemini", "sensitive prompt", &[], false, None).unwrap();
+         assert_eq!(invocation.cmd, "gemini");
+         assert_eq!(invocation.args, vec!["-p", "-", "--skip-trust"]);
+         assert_eq!(
+@@ -5199,7 +5323,7 @@
+     fn prepare_agent_invocation_for_opencode_uses_message_before_file_and_no_stdin() {
+         with_temp_home(|home| {
+             let invocation =
+-                prepare_agent_invocation("opencode", "sensitive prompt", &[], false).unwrap();
++                prepare_agent_invocation("opencode", "sensitive prompt", &[], false, None).unwrap();
+             assert_eq!(invocation.cmd, "opencode");
+             assert_eq!(invocation.args[0], "run");
+             assert_eq!(
+@@ -5220,7 +5344,7 @@
+     fn prepare_agent_invocation_for_pi_uses_private_file_and_no_tools() {
+         with_temp_home(|home| {
+             let invocation =
+-                prepare_agent_invocation("pi", "sensitive prompt", &[], false).unwrap();
++                prepare_agent_invocation("pi", "sensitive prompt", &[], false, None).unwrap();
+             assert_eq!(invocation.cmd, "pi");
+             let arg_prefix = invocation.args[..7]
+                 .iter()
+@@ -5254,7 +5378,8 @@
+         // #520: Cursor Agent headless summarization must be print + ask
+         // (read-only) with the prompt as a trailing positional arg — never
+         // --force/--yolo, and never a hardcoded --model default.
+-        let invocation = prepare_agent_invocation("agent", "sensitive prompt", &[], false).unwrap();
++        let invocation =
++            prepare_agent_invocation("agent", "sensitive prompt", &[], false, None).unwrap();
+         assert_eq!(invocation.cmd, "agent");
+         assert_eq!(
+             invocation.args,
+@@ -5274,9 +5399,14 @@
+         assert!(!invocation.args.iter().any(|a| a == "--yolo"));
+         assert!(!invocation.args.iter().any(|a| a == "--model"));
+ 
+-        let via_path =
+-            prepare_agent_invocation("/Users/example/.local/bin/agent", "path prompt", &[], false)
+-                .unwrap();
++        let via_path = prepare_agent_invocation(
++            "/Users/example/.local/bin/agent",
++            "path prompt",
++            &[],
++            false,
++            None,
++        )
++        .unwrap();
+         assert_eq!(via_path.cmd, "/Users/example/.local/bin/agent");
+         assert_eq!(
+             via_path.args.last().map(String::as_str),
+@@ -5290,8 +5420,9 @@
+ 
+     #[test]
+     fn prepare_agent_invocation_cursor_agent_lean_stays_readonly() {
+-        let lean = prepare_agent_invocation("agent", "classify speakers", &[], true).unwrap();
+-        let plain = prepare_agent_invocation("agent", "classify speakers", &[], false).unwrap();
++        let lean = prepare_agent_invocation("agent", "classify speakers", &[], true, None).unwrap();
++        let plain =
++            prepare_agent_invocation("agent", "classify speakers", &[], false, None).unwrap();
+         assert_eq!(lean.args, plain.args);
+         assert!(lean
+             .args
+@@ -5303,7 +5434,7 @@
+ 
+     #[test]
+     fn prepare_agent_invocation_for_claude_without_screens_omits_read_tool() {
+-        let invocation = prepare_agent_invocation("claude", "prompt", &[], false).unwrap();
++        let invocation = prepare_agent_invocation("claude", "prompt", &[], false, None).unwrap();
+         assert_eq!(invocation.cmd, "claude");
+         assert_eq!(invocation.args, vec!["-p", "-"]);
+         assert_eq!(
+@@ -5321,7 +5452,8 @@
+         let screen = dir.path().join("0001.png");
+         std::fs::write(&screen, b"png").unwrap();
+ 
+-        let invocation = prepare_agent_invocation("claude", "prompt", &[screen], false).unwrap();
++        let invocation =
++            prepare_agent_invocation("claude", "prompt", &[screen], false, None).unwrap();
+         assert_eq!(invocation.cmd, "claude");
+         assert_eq!(
+             invocation.args,
+@@ -5352,24 +5484,25 @@
+         // Missing files must not be attached.
+         let missing = dir.path().join("gone.png");
+ 
+-        let invocation =
+-            prepare_agent_invocation("codex", "prompt", &[a.clone(), missing, b.clone()], false)
+-                .unwrap();
++        let invocation = prepare_agent_invocation(
++            "codex",
++            "prompt",
++            &[a.clone(), missing, b.clone()],
++            false,
++            None,
++        )
++        .unwrap();
+         assert_eq!(invocation.cmd, "codex");
+-        assert_eq!(
+-            invocation.args,
+-            vec![
+-                "exec".to_string(),
+-                "-".to_string(),
+-                "-s".to_string(),
+-                "read-only".to_string(),
+-                "--skip-git-repo-check".to_string(),
+-                "--image".to_string(),
+-                a.display().to_string(),
+-                "--image".to_string(),
+-                b.display().to_string(),
+-            ]
+-        );
++        let mut expected = prepare_agent_invocation("codex", "prompt", &[], false, None)
++            .unwrap()
++            .args;
++        expected.extend([
++            "--image".to_string(),
++            a.display().to_string(),
++            "--image".to_string(),
++            b.display().to_string(),
++        ]);
++        assert_eq!(invocation.args, expected);
+     }
+ 
+     #[test]
+@@ -5887,11 +6020,11 @@
+                 let has_section = !build_agent_screen_instructions(agent, &screens).is_empty();
+                 // Compare arg counts, not contents: opencode/pi embed a unique
+                 // prompt-file path in their args on every call.
+-                let args_without = prepare_agent_invocation(agent, "p", &[], false)
++                let args_without = prepare_agent_invocation(agent, "p", &[], false, None)
+                     .unwrap()
+                     .args
+                     .len();
+-                let args_with = prepare_agent_invocation(agent, "p", &screens, false)
++                let args_with = prepare_agent_invocation(agent, "p", &screens, false, None)
+                     .unwrap()
+                     .args
+                     .len();
+diff --git a/crates/core/src/config.rs b/crates/core/src/config.rs
+--- a/crates/core/src/config.rs
++++ b/crates/core/src/config.rs
+@@ -415,6 +415,8 @@
+ pub struct SummarizationConfig {
+     pub engine: String,
+     pub agent_command: String,
++    /// Codex要約と話者推定で明示するモデル。未指定時はCLI既定値。
++    pub agent_model: Option<String>,
+     /// Timeout for the `engine = "agent"` subprocess call (in seconds).
+     /// For long transcripts on local LLM agents (e.g. opencode running
+     /// against a 60k+ char input), the default 300s can be too short.
+@@ -1751,6 +1753,7 @@
+ impl Default for SummarizationConfig {
+     fn default() -> Self {
+         Self {
++            agent_model: None,
+             engine: "none".into(),
+             agent_command: "claude".into(),
+             agent_timeout_secs: 300,
+diff --git a/crates/cli/src/main.rs b/crates/cli/src/main.rs
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -307,9 +307,11 @@
+ #[derive(Parser)]
+ #[command(
+     name = "minutes",
+-    version,
++    version = concat!(env!("CARGO_PKG_VERSION"), "-vmp.", env!("VMP_MINUTES_PATCH_DIGEST")),
+     long_version = concat!(
+         env!("CARGO_PKG_VERSION"),
++        "-vmp.",
++        env!("VMP_MINUTES_PATCH_DIGEST"),
+         "\nhttps://github.com/silverstein/minutes/releases/tag/v",
+         env!("CARGO_PKG_VERSION"),
+     ),

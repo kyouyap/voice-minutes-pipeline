@@ -2,6 +2,17 @@
   "repository": "https://github.com/silverstein/minutes.git",
   "tag": "v0.30.10",
   "commit": "8f4aa2fbeea7e7563341c334949d016053403d33",
-  "patches": ["0001-meeting-output.patch"],
-  "build_features": ["parakeet", "metal", "engine-sherpa"]
+  "patches": [
+    "0001-meeting-output.patch",
+    "0002-restricted-codex.patch"
+  ],
+  "build_features": [
+    "parakeet",
+    "metal",
+    "engine-sherpa"
+  ],
+  "patch_sha256": {
+    "0001-meeting-output.patch": "bbe2a1301ea729caad27c4fa1961bc8e38cfffa70e55664848bc2f5a457af998",
+    "0002-restricted-codex.patch": "82112b67cef4f7b21e09160217e7fe23cd79c091ebfc062dbd71c7d54cee1d23"
+  }
 }

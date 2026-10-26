@@ -134,6 +134,48 @@ def install_minutes(home):
         return unpack_minutes(archive, target, MINUTES_SHA256)
 
 
+def install_local_minutes(home: Path, archive: Path, expected_sha: str) -> Path:
+    """検証済みローカルarchiveだけを別版ディレクトリへ導入する。
+
+    設定・認証・LaunchAgentは変更しない。
+    """
+    if __package__ in {None, ""}:
+        sys.path.insert(0, str(ROOT))
+    from scripts.build_minutes import read_manifest, sha256
+
+    manifest, identity = read_manifest()
+    provenance = json.loads(Path(str(archive) + ".build.json").read_text())
+    if (
+        provenance.get("commit") != manifest["commit"]
+        or provenance.get("patch_digest") != identity
+        or provenance.get("patch_sha256") != manifest["patch_sha256"]
+    ):
+        raise ValueError("Minutes patch digest mismatch; nothing installed")
+    if (
+        provenance.get("archive_sha256") != expected_sha
+        or sha256(archive) != expected_sha
+    ):
+        raise ValueError("Minutes archive SHA256 mismatch; nothing installed")
+    parent = home / "Library/Application Support/voice-minutes-pipeline/tools/minutes"
+    target = parent / (MINUTES_VERSION + "-vmp." + identity)
+    if target.exists():
+        raise ValueError("Minutes destination already exists")
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".local-minutes-", dir=parent) as temp:
+        payload = Path(temp) / "payload"
+        binary = unpack_minutes(archive, payload, expected_sha)
+        version = subprocess.run(
+            [str(binary), "--version"], check=True, capture_output=True, text=True
+        ).stdout
+        if MINUTES_VERSION + "-vmp." + identity not in version:
+            raise ValueError(
+                "Minutes binary patch identity mismatch; nothing installed"
+            )
+        shutil.copyfile(Path(str(archive) + ".build.json"), payload / "build.json")
+        payload.rename(target)
+    return target / "minutes"
+
+
 def quoted(s):
     return json.dumps(str(s), ensure_ascii=False)
 
@@ -227,7 +269,29 @@ def main():
         help="Write preview configs to this directory; do not install",
     )
     parser.add_argument("--no-start", action="store_true")
+    parser.add_argument("--minutes-only", action="store_true")
+    parser.add_argument("--minutes-archive", type=Path)
+    parser.add_argument("--minutes-sha256")
+    parser.add_argument("--home", type=Path, help="導入先HOME（archive専用導入のみ）")
     args = parser.parse_args()
+    if args.minutes_only:
+        if (
+            not args.minutes_archive
+            or not args.minutes_sha256
+            or args.install_deps
+            or args.render_only
+        ):
+            parser.error(
+                "--minutes-only requires --minutes-archive and --minutes-sha256 only"
+            )
+        print(
+            install_local_minutes(
+                args.home or Path.home(), args.minutes_archive, args.minutes_sha256
+            )
+        )
+        return
+    if args.minutes_archive or args.minutes_sha256 or args.home:
+        parser.error("local archive / --home requires --minutes-only")
     home = Path.home()
     if not args.render_only:
         if sys.platform != "darwin":

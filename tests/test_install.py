@@ -127,3 +127,76 @@ class InstallTests(unittest.TestCase):
             ):
                 binary = install.install_minutes(root / "home")
             self.assertTrue(binary.is_file())
+
+    def test_invalid_patch_digest_preserves_installed_minutes(self) -> None:
+        """Given 不正patch When ローカル導入 Then 稼働binaryを保つ。"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, digest = self.archive(root)
+            installed_binary = (
+                root
+                / "home/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10/minutes"
+            )
+            installed_binary.parent.mkdir(parents=True)
+            original_binary = b"working binary"
+            installed_binary.write_bytes(original_binary)
+            (Path(str(archive) + ".build.json")).write_text('{"patch_digest":"bad"}')
+            with self.assertRaises((ValueError, SystemExit)):
+                install.install_local_minutes(root / "home", archive, digest)
+            assert installed_binary.read_bytes() == original_binary
+
+    def test_archive_only_install_preserves_configuration(self) -> None:
+        """Given 設定済みHOME When archive導入 Then 設定とLaunchAgentを保つ。"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, digest = self.archive(root)
+            config_path = (
+                root
+                / "home/Library/Application Support/voice-minutes-pipeline/config.toml"
+            )
+            config_path.parent.mkdir(parents=True)
+            original_config = b"existing = true\n"
+            config_path.write_bytes(original_config)
+            previous = config_path.parent / "tools/minutes/0.30.10"
+            previous.mkdir(parents=True)
+            for name in install.MINUTES_FILES:
+                (previous / name).write_bytes(b"previous official bytes")
+            from scripts import build_minutes
+
+            manifest, patch_digest = build_minutes.read_manifest()
+            import json
+
+            Path(str(archive) + ".build.json").write_text(
+                json.dumps(
+                    {
+                        "commit": manifest["commit"],
+                        "patch_digest": patch_digest,
+                        "patch_sha256": manifest["patch_sha256"],
+                        "archive_sha256": digest,
+                    }
+                )
+            )
+            with patch.object(install.subprocess, "run") as run:
+                run.return_value.stdout = "minutes 0.30.10-vmp." + patch_digest
+                binary = install.install_local_minutes(root / "home", archive, digest)
+            self.assertTrue(binary.is_file())
+            assert config_path.read_bytes() == original_config
+            for name in install.MINUTES_FILES:
+                self.assertEqual(
+                    (previous / name).read_bytes(), b"previous official bytes"
+                )
+            self.assertFalse((root / "home/Library/LaunchAgents").exists())
+
+    def test_external_archive_member_is_rejected(self) -> None:
+        """Given 外部path入りarchive When 展開 Then 外部へ書き込まない。"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / "external.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                info = tarfile.TarInfo("../outside")
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(SystemExit, "layout"):
+                install.unpack_minutes(archive, root / "tools", digest)
+            self.assertFalse((root / "outside").exists())
