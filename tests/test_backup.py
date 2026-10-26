@@ -6,6 +6,8 @@ import json
 import shutil
 import sqlite3
 
+import pytest
+
 from voice_minutes.clients.sqlite import State
 from voice_minutes.models.settings import ConfigValues
 from voice_minutes.services.maintenance import Maintenance
@@ -16,7 +18,8 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_backup_restores_native_and_legacy_artifacts(tmp_path):
+@pytest.mark.parametrize("native_journal_mode", ["delete", "wal"])
+def test_backup_restores_native_and_legacy_artifacts(tmp_path, native_journal_mode):
     """Given 新旧の架空成果物 / When 別領域へ復元 / Then 全参照と内容を保持する。"""
     data = tmp_path / "data"
     data.mkdir()
@@ -58,17 +61,26 @@ def test_backup_restores_native_and_legacy_artifacts(tmp_path):
         (str(data / "meetings/native.md"),),
     )
     state.db.commit()
+    assert state.db.execute("PRAGMA journal_mode").fetchall()[0][0] == "wal"
+    logical_contents = {"state.sqlite3": list(state.db.iterdump())}
     state.close()
     with closing(sqlite3.connect(data / "minutes/private/native.sqlite3")) as native:
+        journal_mode = native.execute(
+            f"PRAGMA journal_mode={native_journal_mode}"
+        ).fetchall()
+        assert journal_mode == [(native_journal_mode,)]
         native.execute("CREATE TABLE artifacts(path TEXT)")
         native.execute(
             "INSERT INTO artifacts VALUES (?)", (str(data / "meetings/native.md"),)
         )
         native.commit()
+        logical_contents["minutes/private/native.sqlite3"] = list(native.iterdump())
+    database_names = ("state.sqlite3", "minutes/private/native.sqlite3")
     before = {
         path: (digest(path), path.stat().st_mode, path.stat().st_mtime_ns)
         for path in data.rglob("*")
-        if path.is_file()
+        # SQLite自身が更新する一時sidecarは、元DB・成果物の不変比較から除く。
+        if path.is_file() and not path.name.endswith(("-wal", "-shm"))
     }
     archive = Maintenance(cfg).backup(tmp_path / "backup", config)
     restored = tmp_path / "restored"
@@ -87,11 +99,12 @@ def test_backup_restores_native_and_legacy_artifacts(tmp_path):
     assert (restored / "templates/meeting-record.md").is_file()
     assert not (restored / "codex/auth.json").exists()
     assert not (restored / "minutes/models").exists()
-    for name in ("state.sqlite3", "minutes/private/native.sqlite3"):
+    for name in database_names:
         with closing(
             sqlite3.connect(f"file:{restored / name}?mode=ro", uri=True)
         ) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert list(db.iterdump()) == logical_contents[name]
             if name == "state.sqlite3":
                 assert (
                     db.execute("SELECT audio FROM jobs WHERE id='legacy'").fetchone()[0]
@@ -111,7 +124,10 @@ def test_backup_restores_native_and_legacy_artifacts(tmp_path):
         restored_db.stat().st_mode,
         restored_db.stat().st_mtime_ns,
     )
-    Maintenance(ConfigValues(cfg.inbox, restored, cfg.logs)).status()
+    status = Maintenance(ConfigValues(cfg.inbox, restored, cfg.logs)).status()
+    assert [(job["id"], job["stage"]) for job in status["jobs"]] == [
+        ("legacy", "queued")
+    ]
     assert identity == (
         digest(restored_db),
         restored_db.stat().st_mode,
@@ -121,6 +137,19 @@ def test_backup_restores_native_and_legacy_artifacts(tmp_path):
         path: (digest(path), path.stat().st_mode, path.stat().st_mtime_ns)
         for path in before
     }
+    for name in database_names:
+        with closing(
+            sqlite3.connect((data / name).as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            expected_mode = "wal" if name == "state.sqlite3" else native_journal_mode
+            assert db.execute("PRAGMA journal_mode").fetchone()[0] == expected_mode
+
+    # 復元したDBは、workerが接続すると従来どおりWALへ戻る。
+    restored_db.chmod(0o600)
+    resumed = State(restored_db)
+    assert resumed.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert resumed.rows()[0]["audio"] == "legacy.wav"
+    resumed.close()
 
 
 def test_backup_excludes_selected_custom_model_directory(tmp_path):

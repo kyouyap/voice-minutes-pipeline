@@ -13,12 +13,14 @@ from .files import save_json
 
 
 def _snapshot_database(source: Path, destination: Path) -> None:
-    """読取専用接続からSQLiteの整合したsnapshotを作る。"""
+    """読取専用接続からsidecar不要の整合したSQLite snapshotを作る。"""
     with (
         closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as origin,
         closing(sqlite3.connect(destination)) as target,
     ):
         origin.backup(target)
+        # 元DBのWAL設定は保持し、静的な退避先だけ単独で読める形式にする。
+        target.execute("PRAGMA journal_mode=DELETE")
     destination.chmod(0o600)
 
 
