@@ -87,14 +87,14 @@ Task 1 → 2 → 3 → 4 → 5 → 6の順で進める。Task 1・2はMinutesの
 - Installer: `--minutes-only --minutes-archive PATH --minutes-sha256 HEX`で検証済みのローカルarchiveだけを取り込む。通常の公式Release導入を維持し、変更版を未指定の公式binaryで代用しない。
 - 追加設定: `SummarizationConfig.agent_model: Option<String>`を既定値`None`で追加し、VMPから現在の`codex_model`を設定する。共通の`prepare_agent_invocation`が要約・話者推定の両方でCodexへ`--model`を渡す。
 
-- [ ] **1. fake download/buildを使うテストを書く。** commit・パッチ不一致、archive SHA不一致、symlink・外部パス混入を拒否し、既存の稼働用binaryとdylibを壊さないこと。ビルド失敗では既存インストールを変更しないこと。
-- [ ] **2. Codex起動テストを書く。** 要約生成と話者対応付けの両方で、model、read-only、ルール・ユーザー設定・ツール類の無効化を共通の引数生成が適用すること。入力はstdinとする。環境allowlistと認証検査は親プロセス境界を持つTask 3で確認する。
-- [ ] **3. 追加テストが現行コードで失敗することを確認する。** Pythonは対象unittest、upstreamは変更するagent runnerのユニットテストを実行する。実Codexへの送信は行わない。
-- [ ] **4. Minutesの既存Codex起動へ必要な制限を加える。** `prepare_agent_invocation`のCodex分岐へ既存VMPの制限と明示modelを適用する。独立した後段生成器や専用名のラッパーは作らない。任意名ラッパーはMinutesのCodex判定を通らないため、共通の起動処理を拡張する。
-- [ ] **5. 固定ソースからローカルarchiveを作れるようにする。** 基準commitは`8f4aa2fbeea7e7563341c334949d016053403d33`。公式`release-cli.yml`のarm64ビルドと同じfeature・sherpaの共有ライブラリ構成を使う。4ファイルを`minutes-macos-arm64-sherpa/`へまとめる。Apple署名や新しいCI・公開先の用意を必須にしない。
-- [ ] **6. Installerに明示archive入力を追加する。** 既存の安全な展開処理を再利用し、変更版は公式`0.30.10`と別の`0.30.10-vmp.<patch_digest>`ディレクトリへ置く。導入だけで既存設定やLaunchAgentを変更しない。
-- [ ] **7. 対象テストとローカルビルドを確認する。** archive内の4ファイル、実行時ライブラリ、`--version`、`process --help`、`get --help`を確認する。パッチ識別子を確認できる情報をbinaryへ持たせ、公式binaryを誤用した場合は新方式の起動前に拒否する。
-- [ ] **8. 独立レビュー後にTask 2をコミットする。** ソース・パッチ・toolchain・archiveの来歴はローカルビルド記録へ残す。再ビルドでarchiveのバイト列が同一になる保証とは区別する。
+- [x] **1. fake download/buildを使うテストを書く。** commit・パッチ不一致、archive SHA不一致、symlink・外部パス混入を拒否し、既存の稼働用binaryとdylibを壊さないこと。ビルド失敗では既存インストールを変更しないこと。
+- [x] **2. Codex起動テストを書く。** 要約生成と話者対応付けの両方で、model、read-only、ルール・ユーザー設定・ツール類の無効化を共通の引数生成が適用すること。入力はstdinとする。環境allowlistと認証検査は親プロセス境界を持つTask 3で確認する。
+- [x] **3. 追加テストが現行コードで失敗することを確認する。** Pythonは対象unittest、upstreamは変更するagent runnerのユニットテストを実行する。実Codexへの送信は行わない。
+- [x] **4. Minutesの既存Codex起動へ必要な制限を加える。** `prepare_agent_invocation`のCodex分岐へ既存VMPの制限と明示modelを適用する。独立した後段生成器や専用名のラッパーは作らない。任意名ラッパーはMinutesのCodex判定を通らないため、共通の起動処理を拡張する。
+- [x] **5. 固定ソースからローカルarchiveを作れるようにする。** 基準commitは`8f4aa2fbeea7e7563341c334949d016053403d33`。公式`release-cli.yml`のarm64ビルドと同じfeature・sherpaの共有ライブラリ構成を使う。4ファイルを`minutes-macos-arm64-sherpa/`へまとめる。Apple署名や新しいCI・公開先の用意を必須にしない。
+- [x] **6. Installerに明示archive入力を追加する。** 既存の安全な展開処理を再利用し、変更版は公式`0.30.10`と別の`0.30.10-vmp.<patch_digest>`ディレクトリへ置く。導入だけで既存設定やLaunchAgentを変更しない。
+- [x] **7. 対象テストとローカルビルドを確認する。** archive内の4ファイル、実行時ライブラリ、`--version`、`process --help`、`get --help`を確認する。パッチ識別子を確認できる情報をbinaryへ持たせ、公式binaryを誤用した場合は新方式の起動前に拒否する。
+- [x] **8. 独立レビュー後にTask 2をコミットする。** ソース・パッチ・toolchain・archiveの来歴はローカルビルド記録へ残す。再ビルドでarchiveのバイト列が同一になる保証とは区別する。
 
 新規テスト`test_invalid_patch_digest_preserves_installed_minutes`は`assert installed_binary.read_bytes() == original_binary`、`test_archive_only_install_preserves_configuration`は`assert config_path.read_bytes() == original_config`を含める。ネットワーク取得とcargoは代替実装で検査する。
 
