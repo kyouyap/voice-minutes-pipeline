@@ -1,3 +1,17 @@
+# 2026-10-27 mainのpushと新方式の起動
+
+利用者の依頼により、mainをGitHubのprivate repositoryへpushし、変更版Minutesによる新workerを起動した。主checkoutの実行コードは`dd001b2`で、常駐PID **44244**、実行先とheartbeatの継続、workerロックの保持を確認した。追加バックアップは作成していない。
+
+- ローカルarchiveのSHA-256とbuild sidecarを照合し、digest付きの別ディレクトリへ変更版Minutesを導入した。起動時の`--version`が切替手順の完全な識別子と一致した。
+- Minutes標準の`setup --model legacy --diarization`を実行し、`segmentation-3.0.onnx`（5,983,836 bytes）と`wespeaker_en_voxceleb_CAM++.onnx`（29,292,684 bytes）を取得した。large-v3の選択・ファイルサイズ・mtimeは維持した。
+- VMP設定は`processing.minutes_bin`だけ変更し、他の解析済み設定値が一致した。元native設定は変更せず、実効設定の要約をagent、話者分離をpyannote-rsにした。LaunchAgentの実行先を主checkoutのPythonと同じWorkingDirectoryへ揃え、他のplist値は保持した。
+- `healthcheck --remote`の全項目が成功。専用ChatGPT認証、音声モデル、Notion tokenの取得と実data sourceのschemaを確認した。認証本文は記録していない。
+- 起動後も既存12件はdone、400成果物と旧memory 15表は不変、SQLiteの`quick_check`はokだった。新しい実録音の生成・Notion保存の一連処理と、認識・話者推定の精度評価は実施していない。
+
+起動時のコード・設定と確認結果の詳細は[切替手順](operations/minutes-cutover.md)を参照する。以下は起動前の実施履歴であり、現在の起動状態と実行先は本節を正本とする。
+
+---
+
 # 2026-10-27 mainへのローカル統合
 
 レビュー済みの実装を`main`へfast-forwardで統合した。統合先のPython 3.13.0 / SQLite 3.51.0で判明したDB復元の互換性問題を`9b7c3a0`で修正し、独立レビュー後に統合した。**常駐workerは利用者の指示により停止済み。新方式の起動・実録音処理・Notion実書込み・pushは未実施**。

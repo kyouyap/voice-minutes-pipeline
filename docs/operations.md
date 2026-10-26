@@ -1,6 +1,6 @@
 # 運用・障害対応
 
-以下は実際に実行しているリポジトリのディレクトリで実行します。新方式の導入・切替・rollbackは[Minutes切替手順](operations/minutes-cutover.md)を先に確認してください。新方式の稼働切替は未実施です。
+以下は実際に実行しているリポジトリのディレクトリで実行します。新方式の導入・切替・rollbackは[Minutes切替手順](operations/minutes-cutover.md)を先に確認してください。2026-10-27に主checkoutのmainで新workerを起動済みです。実録音の一連処理は未確認で、起動時の確認範囲は[検証記録](verification.md)を参照してください。
 
 2026-10-26の旧構成の実施記録では、常駐サービスは主チェックアウトの `~/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline/` を実行元としていました。現在の実行先は切替時に再確認します。LaunchAgentの`WorkingDirectory`と`ProgramArguments`が実際の実行元です。旧確認・訂正用worktreeからサービスを起動しないでください。
 

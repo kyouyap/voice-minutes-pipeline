@@ -1,6 +1,6 @@
 # iPhone → Minutes議事録 → Notion 会話ログ
 
-この版は **iPhone録音 → iCloud同期 → Macの変更版Minutesで議事録生成 → Notion保存・読み戻し** を実装しています。隔離worktreeで合成検証した段階で、実録音処理と常駐サービスの切替は未実施です。稼働中の旧構成を自動更新しません。[検証記録](docs/verification.md)で実施範囲を確認できます。
+この版は **iPhone録音 → iCloud同期 → Macの変更版Minutesで議事録生成 → Notion保存・読み戻し** を実装しています。2026-10-27に新方式の常駐workerを起動し、実行先とheartbeatの継続を確認しました。新しい実録音からNotion保存までの一連の確認は未実施です。[検証記録](docs/verification.md)で実施範囲を確認できます。
 
 ## 導入と切替
 

@@ -1,6 +1,6 @@
 # Minutes中心の処理への切替
 
-この版は隔離worktreeで実装・合成検証後、主checkoutの`main`へローカル統合した。常駐workerは停止済みで、新方式は起動していない。実録音、実Codex生成、実Notion書込み、モデル取得、新方式への切替は未実施である。以下は別途切替を行う担当者向けの手順。ローカル統合と停止の実施記録は[検証記録](../verification.md)を参照する。
+この版は隔離worktreeで実装・合成検証後、主checkoutの`main`へ統合・pushし、2026-10-27に新workerを起動した。変更版CLI導入、話者分離モデル取得、設定と実行先の切替、heartbeat更新を確認済み。実録音、実Codex生成、実Notion書込みは未確認である。以下は再導入・切替・rollbackの手順。今回の実施結果は[検証記録](../verification.md)を参照する。今回は利用者の指示により追加バックアップを省略した。
 
 ## 変更するものと保持するもの
 
@@ -18,7 +18,7 @@
 
 最終レビュー修正後の上記archiveを使う。以前の`.runtime/minutes-task2-final.tar.gz`は過去の成果物として保持し、今回上書きしていない。
 
-現在のLaunchAgent plistは旧commit `8649d3f`の固定checkout `/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`を参照する。launchdの登録は解除済み。この旧checkoutはplistの参照先を変更するまで保持し、新方式の起動前に下記手順で実行先を主checkoutへ揃える。
+現在のLaunchAgent plistと稼働workerは、上記の主checkoutを参照する。旧commit `8649d3f`の固定checkout `/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`は常駐の実行先から外し、現在は停止したまま保持している。
 
 公式stock binaryは逐語録の契約を持たず、このworkerは起動後の生成時に拒否する。通常installerの`--install-deps`だけでは本版の準備は完了しない。既存サービスを止める前に、下記のbinary・モデル・設定差分を揃える。
 
