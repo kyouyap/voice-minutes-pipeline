@@ -119,14 +119,14 @@ Task 1 → 2 → 3 → 4 → 5 → 6の順で進める。Task 1・2はMinutesの
 - 許可する完全一致のstep/reason: `diarize/engine_unresolved`, `diarize/engine_failed`, `diarize/system_stem_only_failed`, `diarize/worker_busy`, `diarize/worker_timed_out`, `diarize/worker_panicked`, `diarize/capability_rejected`, `attribution/diarization_collapsed`。
 - 話者名が見つからないだけなら保留しない。`diarization_collapsed`の場合は名前を適用せず`話者不明`へ表示し、内部の警告と元ラベルを保持する。
 
-- [ ] **1. 配置・package data・公開入口のテストを書く。** clean wheelを別の一時環境へ入れ、リポジトリ外から`python -m voice_minutes --help`と`vmp --help`を実行できること。旧成果物の読取に必要なschemaを同梱すること。
-- [ ] **2. fake Minutes CLIのテストを書く。** `process <audio> --content-type meeting --language ja --template meeting-record`へ渡し、stdout JSONの`status='done'`と`file`から保存先を取得し、`get <file> --json`へ渡すこと。`process --json`という存在しないオプションを追加せず、stderrの表示や最新ファイル探索へ依存しないこと。非成功status・保存先不正なら保存・公開しないこと。
-- [ ] **3. 成果物の保存・再利用テストを書く。** 正常なnative JSONをatomicに`<job_id>.minutes.json`へ保存してから参照を返すこと。不完全JSON、必要なまとめ・逐語録節の欠落、重複節、元ラベルとの不整合を完成扱いにしないこと。`process`成功でも要約未完成なら保留し、話者関連警告だけなら匿名で公開へ進めること。再利用可能な既存ファイルがあれば生成を呼び直さないこと。
-- [ ] **4. 停止・資源待ちと認証のテストを新経路へ接続する。** 現行の子プロセス群停止テストを再利用し、Minutesからさらに起動された子も終了すること。メモリ圧迫・資源状態不明でattemptsを増やさず、中断時点から300秒以上先へ待機すること。専用`CODEX_HOME`、環境変数allowlist、API key非継承・API key認証拒否を確認し、stderrや本文を通常ログへ出さないこと。
-- [ ] **5. 失敗を確認してからsrcへ移し、公開型とClient・Componentを実装する。** Configの読込は入口1回、ClientはCLI・ファイル・プロセスだけを扱う。Minutesの親環境に専用Codex環境と`MINUTES_CONFIG_PATH`・`MINUTES_DATA_DIR`を明示し、要約と話者推定の双方へ継承させる。modelとテンプレートを設定し、話者分離とagent生成を有効にする。timeout初期案は生成agent全体1,800秒、音声処理を含む外側10,800秒とし、両者を区別する。無制限待機にはしない。
-- [ ] **6. 依存・検証設定を固定する。** `markdown-it-py`を実行依存へ追加する。Ruff、mypy、pytest、types-jsonschemaを開発用dependency groupへ固定し、lockを更新する。型の厳格検査はまず追加モジュールへ適用し、Task 5完了時には`src/voice_minutes/`全域を対象にする。全体ignoreは追加しない。
-- [ ] **7. 対象テスト、Ruff、型検査、wheel検査を実行する。** editable installだけで動く状態を完了としない。`src/AGENTS.md`と`CLAUDE.md`の取込、rootと正本文書の相対リンクも追随させる。
-- [ ] **8. 独立レビュー後にTask 3をコミットする。** この時点では新Componentの検証までとし、既存workerの生成経路を切り替えない。
+- [x] **1. 配置・package data・公開入口のテストを書く。** clean wheelを別の一時環境へ入れ、リポジトリ外から`python -m voice_minutes --help`と`vmp --help`を実行できること。旧成果物の読取に必要なschemaを同梱すること。
+- [x] **2. fake Minutes CLIのテストを書く。** `process <audio> --content-type meeting --language ja --template meeting-record`へ渡し、stdout JSONの`status='done'`と`file`から保存先を取得し、`get <file> --json`へ渡すこと。`process --json`という存在しないオプションを追加せず、stderrの表示や最新ファイル探索へ依存しないこと。非成功status・保存先不正なら保存・公開しないこと。
+- [x] **3. 成果物の保存・再利用テストを書く。** 正常なnative JSONをatomicに`<job_id>.minutes.json`へ保存してから参照を返すこと。不完全JSON、必要なまとめ・逐語録節の欠落、重複節、元ラベルとの不整合を完成扱いにしないこと。`process`成功でも要約未完成なら保留し、話者関連警告だけなら匿名で公開へ進めること。再利用可能な既存ファイルがあれば生成を呼び直さないこと。
+- [x] **4. 停止・資源待ちと認証のテストを新経路へ接続する。** 現行の子プロセス群停止テストを再利用し、Minutesからさらに起動された子も終了すること。メモリ圧迫・資源状態不明でattemptsを増やさず、中断時点から300秒以上先へ待機すること。専用`CODEX_HOME`、環境変数allowlist、API key非継承・API key認証拒否を確認し、stderrや本文を通常ログへ出さないこと。
+- [x] **5. 失敗を確認してからsrcへ移し、公開型とClient・Componentを実装する。** Configの読込は入口1回、ClientはCLI・ファイル・プロセスだけを扱う。Minutesの親環境に専用Codex環境と`MINUTES_CONFIG_PATH`・`MINUTES_DATA_DIR`を明示し、要約と話者推定の双方へ継承させる。modelとテンプレートを設定し、話者分離とagent生成を有効にする。timeout初期案は生成agent全体1,800秒、音声処理を含む外側10,800秒とし、両者を区別する。無制限待機にはしない。
+- [x] **6. 依存・検証設定を固定する。** `markdown-it-py`を実行依存へ追加する。Ruff、mypy、pytest、types-jsonschemaを開発用dependency groupへ固定し、lockを更新する。型の厳格検査はまず追加モジュールへ適用し、Task 5完了時には`src/voice_minutes/`全域を対象にする。全体ignoreは追加しない。
+- [x] **7. 対象テスト、Ruff、型検査、wheel検査を実行する。** editable installだけで動く状態を完了としない。`src/AGENTS.md`と`CLAUDE.md`の取込、rootと正本文書の相対リンクも追随させる。
+- [x] **8. 独立レビュー後にTask 3をコミットする。** この時点では新Componentの検証までとし、既存workerの生成経路を切り替えない。
 
 `test_saved_minutes_artifact_is_reused`は`assert process_calls == 1`と`assert second_ref == first_ref`、`test_speaker_warning_does_not_block_publication`は`assert artifact.kind == 'minutes'`を含める。`test_successful_process_with_incomplete_summary_is_pending`では`pytest.raises(GenerationPending)`を確認する。
 
