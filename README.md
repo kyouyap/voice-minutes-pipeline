@@ -1,5 +1,7 @@
 # iPhone → ローカル文字起こし → Notion 会話ログ
 
+今後のMinutes中心の構成は、[文書一覧](docs/README.md)から参照する`docs/project/`の3文書を正本とします。方針合意済み・未実装であり、以下は現在稼働している構成の説明です。
+
 この版の運用は **iPhoneで録音 → iCloud → MacのMinutesで文字起こし → Codexで議事録生成 → Notion保存** です。2026-10-26の合意により、追加した名前・単語の確認、Notionからの訂正、声・用語の学習、訂正後の再生成は廃止します。以前の確認用ショートカットは使いません。[構成と3つの図](docs/work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)・[実施記録](docs/work/README.md)を参照してください。
 
 日常操作は、iPhoneのJust Press Recordで録音し、完成した議事録をNotionで読むことです。Macの既存常駐処理が同期済み音声を取り込みます。

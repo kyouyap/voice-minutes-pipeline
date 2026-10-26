@@ -1,19 +1,19 @@
 # プロジェクト共通指示
 
-MoneyForward から家計・資産データを取得し、カテゴリ補完・ラベル品質管理と BigQuery 同期を行う。Python 3.11+、uv、Ruff、mypy、pytest を使用する。依存と開発設定の正本は `pyproject.toml` と `uv.lock` である。
+iPhoneの録音を取り込み、Minutesで議事録を生成してNotionへ保存する。Python 3.11+、uv、Ruff、mypy、pytest を使用する。依存と開発設定の正本は `pyproject.toml` と `uv.lock` である。
 
 ## プロジェクト目的と正本
 
-- 業務ルールと情報の管理場所は [プロジェクトコンテキスト](docs/project/project_context.md)、モジュール構成と依存は [アーキテクチャ](docs/project/architecture.md) を正本とする。
+- 利用者の操作と出力要件は[業務フロー](docs/project/business_flow.md)、システム全体の役割は[アーキテクチャ](docs/project/architecture.md)、ソースの構成・責務・依存ルールは[実装規約](voice_minutes/AGENTS.md)を正本とする。
 - 利用者向けのセットアップ、実行方法、環境変数は `README.md`、進捗と未着手項目は GitHub Issue、Pull Request を正本とし、設計・計画の記録は `docs/work/` の状態索引から読む。
 - 詳細な設計・運用手順は対象機能の正本へ置き、このファイルと `README.md` には判断に必要な案内だけを置く。
 
 ## 作業対象別の読込経路
 
-- 作業前に [プロジェクトコンテキスト](docs/project/project_context.md) と [アーキテクチャ](docs/project/architecture.md) を読む。
+- 作業前に[業務フロー](docs/project/business_flow.md)と[アーキテクチャ](docs/project/architecture.md)を読む。
 - 設計・実装・レビュー前に[設計判断の索引](docs/project/decisions/README.md)を読み、対象領域の判断理由・採否と現行正本を確認する。判断変更・正本との矛盾・承認は同索引の更新手順に従い、AIは自己承認しない。
-- Python コード（`src/`、`test/`、`bin/`、`notebook/category_data_audit/`、`notebook/category_classifier_comparison/`）は [Python共通規約](docs/development/python_conventions.md) を読む。
-- `src/` は [実装規約](src/AGENTS.md)、`test/` は [テスト規約](test/AGENTS.md)、`terraform/` は [Terraform規約](terraform/AGENTS.md) を読む。テスト変更では対象機能の実装規約も読む。
+- Pythonコード（`voice_minutes/`、`tests/`、`scripts/`、将来の`src/`）は[Python共通規約](docs/development/python_conventions.md)を読む。
+- ソースとそのテストを扱う前に[実装規約](voice_minutes/AGENTS.md)を読む。現在のソースは`voice_minutes/`、合意した移行先は`src/voice_minutes/`。移行前もこの実装規約を参照し、移行時に規約を`src/AGENTS.md`へ移して取込・リンクを更新する。
 - Python 以外を含む検証手段は [成果物横断の検証戦略](docs/development/testing_strategy.md) を読む。対象ディレクトリの親にある `AGENTS.md` も確認する。
 
 ## 共通の安全・検証原則
