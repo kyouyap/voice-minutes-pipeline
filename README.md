@@ -49,7 +49,7 @@ Minutes内蔵要約は無効です。公式watcherと独自ワーカーは併用
 
 | 場所 | 内容と理由 |
 |---|---|
-| このリポジトリ | `voice_minutes/`、`scripts/`、`tests/`、設定雛形、運用文書。既存の `~/00_Workspace/10_開発/プロジェクト/` を優先 |
+| このリポジトリ | `src/voice_minutes/`、`scripts/`、`tests/`、設定雛形、運用文書。既存の `~/00_Workspace/10_開発/プロジェクト/` を優先 |
 | `~/Library/Mobile Documents/iCloud~com~openplanetsoftware~just-press-record/Documents/` | 現在のJust Press Record入力先。音声を直接取り込む |
 | `~/Library/Mobile Documents/com~apple~CloudDocs/minutes-inbox/` | 従来のmarkerモード用入力先。音声と `音声名.ready.json` |
 | 上記の `local-only/` | クラウド要約・Notion投稿を禁止する録音の受信 |

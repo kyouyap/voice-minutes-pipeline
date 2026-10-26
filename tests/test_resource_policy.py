@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -241,3 +242,61 @@ class ResourcePolicyTests(unittest.TestCase):
                 with self.assertRaises(Retryable) as error:
                     LocalASR(cfg)(cfg.data / "audio" / "sample.wav")
                 self.assertEqual(error.exception.code, "resource_memory_pressure")
+
+
+class MinutesProcessBoundaryTests(unittest.TestCase):
+    """新Minutes経路でも子孫停止と資源待機の契約を維持する。"""
+
+    def test_minutes_child_and_grandchild_are_stopped(self) -> None:
+        """Given 子孫を持つMinutes、When 時間切れ、Then プロセス群を止める。"""
+        from voice_minutes.clients.processes import run_private as minutes_run
+        from voice_minutes.models.job import Retryable as PublicRetryable
+
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "grandchild-finished"
+            grandchild = f"import time; from pathlib import Path; time.sleep(0.5); Path({str(marker)!r}).touch()"
+            command = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," + repr(grandchild) + "]); time.sleep(5)"
+            with self.assertRaises(PublicRetryable) as error:
+                minutes_run([sys.executable, "-c", command], timeout=0.15)
+            self.assertEqual(error.exception.code, "command_timeout")
+            time.sleep(0.6)
+            self.assertFalse(marker.exists())
+
+    def test_minutes_resource_pressure_is_delayed_without_process_start(self) -> None:
+        """Given 開始資源不足、When Minutes起動、Then 300秒待ち、子を起動しない。"""
+        from voice_minutes.clients.processes import run_private as minutes_run
+        policy = MemoryPolicy(query=lambda: {"free_percent": 5, "pressure_level": 4})
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "started"
+            with self.assertRaises(Retryable) as error:
+                minutes_run([sys.executable, "-c", f"open({str(marker)!r},'w').close()"], timeout=1, memory_policy=policy)
+            self.assertGreaterEqual(error.exception.delay, 300)
+            self.assertFalse(marker.exists())
+
+    def test_minutes_resource_unknown_stops_running_group(self) -> None:
+        """Given 実行中の資源状態不明、When 監視、Then 子孫停止して300秒待つ。"""
+        from voice_minutes.clients.processes import run_private as minutes_run
+        calls = 0
+
+        def query() -> MemoryStatus:
+            """開始後に監視不能を再現する。"""
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise Retryable("resource_memory_status_unavailable", delay=300)
+            return {"free_percent": 50, "pressure_level": 1}
+
+        with patch("voice_minutes.clients.processes.os.killpg", wraps=os.killpg) as kill:
+            with self.assertRaises(Retryable) as error:
+                minutes_run([sys.executable, "-c", "import time;time.sleep(5)"], timeout=2, memory_policy=MemoryPolicy(query=query, check_seconds=0.02))
+            self.assertGreaterEqual(error.exception.delay, 300)
+            kill.assert_called_once()
+
+    def test_exited_minutes_parent_does_not_leave_grandchild_running(self) -> None:
+        """Given 親だけ終了してpipeを子が保持、When 時間切れ、Then 子孫も停止する。"""
+        from voice_minutes.clients.processes import run_private as minutes_run
+        started = time.monotonic()
+        command = "import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(1.5)'])"
+        with self.assertRaises(Retryable):
+            minutes_run([sys.executable, "-c", command], timeout=0.1)
+        self.assertLess(time.monotonic() - started, 0.8)

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
 import math
 import re
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TypedDict
 
-from .pipeline import Config, Retryable
+from ..models.job import Retryable
+from ..models.settings import ConfigValues
 
 
 class MemoryStatus(TypedDict):
@@ -86,7 +87,7 @@ class MemoryPolicy:
             raise Retryable("resource_memory_pressure", delay=300)
 
     @classmethod
-    def for_config(cls, cfg: Config) -> MemoryPolicy | None:
+    def for_config(cls, cfg: ConfigValues) -> MemoryPolicy | None:
         """macOSかつ保護有効時に、設定から監視ポリシーを生成する。
 
         Args:

@@ -212,3 +212,13 @@ class IntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_legacy_and_new_exception_identity_is_preserved():
+    """Given 旧入口と新公開例外、When 捕捉、Then 同じclassで判定できる。"""
+    from voice_minutes.models import job
+    from voice_minutes import pipeline
+
+    assert pipeline.Retryable is job.Retryable
+    assert pipeline.Uncertain is job.Uncertain
+    assert pipeline.Permanent is job.Permanent

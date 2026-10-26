@@ -36,9 +36,9 @@ Minutes内の図は機能のまとまりを示す。まとめと逐語録は既�
 
 新規録音はすべてMinutesの`process`を中心に扱い、Notion保存・確認まで進める。文字起こしだけで終了する分岐は設けない。具体的なオプションと成果物取得契約は実装計画で確認する。図は新規録音の正常系であり、再開時は完了済みの工程を飛ばす。システム全体の送信停止や認証障害がある場合は保留とし、完了にはしない。
 
-Serviceが録音全体の次工程を判断し、Componentが個々の操作を担当する。Minutes処理Componentは生成結果をローカルへ保存して参照先を返し、Serviceがその参照先をNotion公開Componentへ渡す。Notion公開Componentが保存済み結果を読み、表示変換・保存・照合を行う。入出力は[実装規約](../../voice_minutes/AGENTS.md#componentの入力処理出力)を参照する。
+Serviceが録音全体の次工程を判断し、Componentが個々の操作を担当する。Minutes処理Componentは生成結果をローカルへ保存して参照先を返し、Serviceがその参照先をNotion公開Componentへ渡す。Notion公開Componentが保存済み結果を読み、表示変換・保存・照合を行う。入出力は[実装規約](../../src/AGENTS.md#componentの入力処理出力)を参照する。
 
-Notionの送信位置・照合状況と録音全体の処理状態は分けて保存する。責任分担は[実装規約](../../voice_minutes/AGENTS.md#業務手順と状態管理)を参照する。
+Notionの送信位置・照合状況と録音全体の処理状態は分けて保存する。責任分担は[実装規約](../../src/AGENTS.md#業務手順と状態管理)を参照する。
 
 ## 保存と再開
 

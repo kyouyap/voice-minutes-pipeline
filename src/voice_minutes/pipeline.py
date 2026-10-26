@@ -9,70 +9,12 @@ import sqlite3
 import stat
 import tempfile
 import time
-import tomllib
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 
-class Retryable(Exception):
-    def __init__(self, code: str, delay: float = 0):
-        super().__init__(code)
-        self.code, self.delay = code, delay
-
-
-class Uncertain(Retryable):
-    """A remote write may have committed. Only reconciliation is safe."""
-
-
-class Permanent(Retryable):
-    pass
-
-
-@dataclass
-class Config:
-    inbox: Path
-    data: Path
-    logs: Path
-    settle_seconds: float = 30
-    poll_seconds: float = 15
-    cloud_enabled: bool = False
-    data_source_id: str = ""
-    database_id: str = ""
-    minutes_bin: str = "minutes"
-    codex_bin: str = "codex"
-    ffmpeg_bin: str = "ffmpeg"
-    ffprobe_bin: str = "ffprobe"
-    codex_model: str = "gpt-6.1-sol"
-    max_attempts: int = 12
-    resource_guard_enabled: bool = True
-    resource_start_free_percent: float = 20.0
-    resource_running_free_percent: float = 15.0
-    resource_check_seconds: float = 5.0
-    input_mode: str = "marker"
-    jpr_since: str = ""
-
-    @classmethod
-    def load(cls, path: Path) -> Config:
-        """旧memory設定を読み込まず、基本処理の設定を取得する。
-
-        Args:
-            path: TOML設定ファイルのパス。
-
-        Returns:
-            基本パイプラインの設定。
-        """
-        d = tomllib.loads(path.read_text())
-        p, q, n = d["paths"], d.get("processing", {}), d.get("notion", {})
-        return cls(
-            inbox=Path(p["inbox"]).expanduser().resolve(),
-            data=Path(p["data"]).expanduser().resolve(),
-            logs=Path(p["logs"]).expanduser().resolve(),
-            **q,
-            cloud_enabled=d.get("privacy", {}).get("cloud_enabled", False),
-            data_source_id=n.get("data_source_id", ""),
-            database_id=n.get("database_id", ""),
-        )
+from .models.job import Permanent, Retryable, Uncertain
+from .config.settings import Config
 
 
 def atomic_json(path: Path, value):

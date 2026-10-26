@@ -7,13 +7,29 @@ name = "voice-minutes-pipeline"
 version = "0.1.0"
 description = "Local Minutes transcription, subscription Codex summaries, durable Notion delivery"
 requires-python = ">=3.11"
-dependencies = ["jsonschema==4.26.0"]
+dependencies = ["jsonschema==4.26.0", "markdown-it-py==4.0.0"]
+
+[dependency-groups]
+dev = ["ruff==0.14.3", "mypy==1.18.2", "pytest==8.4.2", "types-jsonschema==4.25.1.20251009"]
 
 [project.scripts]
 vmp = "voice_minutes.cli:entry"
 
 [tool.setuptools.package-data]
-voice_minutes = ["*.schema.json"]
+voice_minutes = ["*.schema.json", "templates/minutes/*.md"]
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["voice_minutes*"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+follow_imports = "silent"
+files = ["src/voice_minutes/models", "src/voice_minutes/config", "src/voice_minutes/clients", "src/voice_minutes/components"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
