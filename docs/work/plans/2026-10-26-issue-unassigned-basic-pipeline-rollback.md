@@ -39,12 +39,12 @@
 - Consumes: main `2831907` の `Config`, `Pipeline`, `run_private`, `LocalASR`。現行本番`16c5c43`のASRメモリ保護を参照。
 - Produces: `MemoryPolicy.for_config(cfg)`、`run_private(..., memory_policy=None)`。既存基本CLI・DB・Notion契約は維持する。
 
-- [ ] 合成テストを追加する。旧[memory]がenabled/collect_enabled=trueでも基本処理のみ完了し、memory_outbox/revisions/questionsの合成行がバイト単位相当の値比較で変化しないこと。初期化後にmemory workerをロードしていないことも確認する。
-- [ ] ASRで`Retryable('resource_memory_pressure', delay=300)`または`resource_memory_status_unavailable`を返すテストを追加し、attempts/blockedが増えず、next_attemptが300秒以上先になることを確認する。現行mainでこのテストが失敗することを記録する。
-- [ ] `16c5c43`からresource_policyとそのテスト、Configのresource_*四項目、run_privateの開始前/実行中チェック・終了処理、LocalASRのpolicy受け渡し、Pipelineのresource例外待機を保持する。memory系・enrichment系・revision系の機能は移植しない。
-- [ ] 移植したテストに通常ASRの挙動を確認させる。旧MinutesBridge専用のテストやfixtureは持ち込まない。
-- [ ] `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin .venv/bin/python -m unittest discover -s tests -v` を実行する。Ruff・mypy・pytestも実行し、既存の設定不足やbaseline問題と新規差分を区別する。広いignoreや無関係な型修正は追加しない。
-- [ ] `git diff --check` とself-review後、Task 1をcommitする。
+- [x] 合成テストを追加する。旧[memory]がenabled/collect_enabled=trueでも基本処理のみ完了し、memory_outbox/revisions/questionsの合成行がバイト単位相当の値比較で変化しないこと。初期化後にmemory workerをロードしていないことも確認する。
+- [x] ASRで`Retryable('resource_memory_pressure', delay=300)`または`resource_memory_status_unavailable`を返すテストを追加し、attempts/blockedが増えず、next_attemptが300秒以上先になることを確認する。現行mainでこのテストが失敗することを記録する。
+- [x] `16c5c43`からresource_policyとそのテスト、Configのresource_*四項目、run_privateの開始前/実行中チェック・終了処理、LocalASRのpolicy受け渡し、Pipelineのresource例外待機を保持する。memory系・enrichment系・revision系の機能は移植しない。
+- [x] 移植したテストに通常ASRの挙動を確認させる。旧MinutesBridge専用のテストやfixtureは持ち込まない。
+- [x] `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin .venv/bin/python -m unittest discover -s tests -v` を実行する。Ruff・mypy・pytestも実行し、既存の設定不足やbaseline問題と新規差分を区別する。広いignoreや無関係な型修正は追加しない。
+- [x] `git diff --check` とself-review後、Task 1をcommitする。
 
 ## Task 2: 現行文書と本番を基本構成へ切り替える（親が統合）
 
@@ -54,10 +54,10 @@
 - Create: `docs/work/README.md`
 - Runtime only: 既存LaunchAgent、既存設定の廃止[memory]節、Git外バックアップ。既存SQLite表・原音・文字起こし・議事録は保持。
 
-- [ ] 現行サービスを停止し、設定・LaunchAgent・SQLiteをGit外に保管する。
-- [ ] 現行文書を基本構成に揃え、旧確認・訂正の計画/仕様を廃止済みとして本書へリンクする。
+- [x] 現行サービスを停止し、設定・LaunchAgent・SQLiteをGit外に保管する。
+- [x] 現行文書を基本構成に揃え、旧確認・訂正の計画/仕様を廃止済みとして本書へリンクする。
 - [ ] Task 1の独立レビューと全体レビューを受け、必要な修正を完了する。
 - [ ] 全体レビュー後に主チェックアウトのmainへローカルfast-forwardし、固定依存を同期する。その実行元をLaunchAgentへ設定し、旧[memory]節はバックアップ後に設定から除く。基本入力・保存先・Notion先が不変であることを値比較する。
 - [ ] サービスを再起動し、実行パス・PID・単一worker・DB整合性・基本ジョブと旧修正表の不変を確認する。運用ファイルのハッシュ/件数を前後で照合する。
-- [ ] 実データ本文を出さず既存Notion保存ページのreadbackを確認する。新規録音E2E未実施の場合はその点を明記する。
+- [x] 実データ本文を出さず既存Notion保存ページのreadbackを確認する。新規録音E2E未実施の場合はその点を明記する。
 - [ ] 実施結果を検証記録に残し、完了/未検証の境界を報告する。
