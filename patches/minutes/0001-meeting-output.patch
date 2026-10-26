@@ -438,7 +438,7 @@ index d82253b..1357764 100644
        "description": "Human debrief state for no-capture meeting artifacts.",
        "oneOf": [
 diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
-index 1f73694..b19edd1 100644
+index 1f73694..cca2d9e 100644
 --- a/crates/core/src/summarize.rs
 +++ b/crates/core/src/summarize.rs
 @@ -23,8 +23,26 @@ use std::time::Instant;
@@ -626,7 +626,7 @@ index 1f73694..b19edd1 100644
 +        edited_transcript: edited.join("\n").trim_matches('\n').to_string(),
 +        category,
 +        uncertainties,
-+        text: if extended || !overview.is_empty() {
++        text: if strict_headers || !overview.is_empty() {
 +            overview.join("\n").trim().to_string()
 +        } else if key_points.is_empty() {
              if removed_absence {
@@ -921,7 +921,7 @@ index 1f73694..b19edd1 100644
          }
          Ok(summary)
      })();
-@@ -3773,6 +4061,187 @@ fn parse_speaker_mapping(
+@@ -3773,6 +4061,219 @@ fn parse_speaker_mapping(
  mod tests {
      use super::*;
      #[cfg(unix)]
@@ -1068,6 +1068,38 @@ index 1f73694..b19edd1 100644
 +        }
 +    }
 +
++    /// Given 空行なしの空SUMMARYと決定だけのreduce、When 分割生成、Then 旧fallbackで概要を補わない。
++    #[test]
++    fn meeting_record_empty_overview_without_blank_line_is_not_complete() {
++        let reduction = "SUMMARY:\nCATEGORY:\n打ち合わせ\nKEY POINTS:\nDECISIONS:\n- 採用する\nACTION ITEMS:\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\nUNCERTAINTIES:\nEND SUMMARY REDUCTION";
++        let transcript = "x".repeat(MEETING_RECORD_SOURCE_BYTES + 1);
++        let result = summarize_agent_with_runner(
++            &transcript,
++            None,
++            &[],
++            "MEETING_RECORD_V1",
++            "fake",
++            std::time::Duration::from_secs(5),
++            |prompt, _, _| {
++                if prompt.contains("<transcript>") {
++                    Ok("SUMMARY:\n概要\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 条件\nEDITED TRANSCRIPT:\n- SPEAKER_00: 架空の条件\nUNCERTAINTIES:\nEND MEETING RECORD".into())
++                } else {
++                    Ok(reduction.into())
++                }
++            },
++        );
++        assert!(
++            result.is_err(),
++            "empty actual overview accepted via legacy fallback"
++        );
++        assert!(parse_summary_response(reduction).text.is_empty());
++        let empty_map = "SUMMARY:\nCATEGORY:\n打ち合わせ\nKEY POINTS:\nDECISIONS:\n- 採用する\nEDITED TRANSCRIPT:\n- SPEAKER_00: 架空\nUNCERTAINTIES:\nEND MEETING RECORD";
++        assert!(validate_meeting_record_response(empty_map).is_err());
++        assert!(parse_summary_response(empty_map).text.is_empty());
++        let legacy = "DECISIONS:\n- Keep the original decision";
++        assert_eq!(parse_summary_response(legacy).text, legacy);
++    }
++
 +    /// Given 逐語録途中の不正な見出し、When 専用生成、Then 後半の発言を失った完成結果を返さない。
 +    #[test]
 +    fn meeting_record_rejects_prefixed_headers_inside_edited_transcript() {
@@ -1109,7 +1141,7 @@ index 1f73694..b19edd1 100644
      #[test]
      fn cancelling_owned_chat_process_stops_descendants_before_timeout() {
          let root = tempfile::tempdir().unwrap();
-@@ -4331,6 +4800,9 @@ PARTICIPANTS:
+@@ -4331,6 +4832,9 @@ PARTICIPANTS:
      #[test]
      fn format_summary_produces_markdown() {
          let summary = Summary {
