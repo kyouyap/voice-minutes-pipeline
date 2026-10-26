@@ -1,6 +1,6 @@
 # 基本パイプラインへの復帰 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development. 親が計画・統合・本番切替を担当し、implementerがTask 1、read-only reviewerが検証する。Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development. 親が計画・統合・本番切替を担当し、implementerがTask 1、read-only reviewerが検証する。Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 音声の取り込みからNotion議事録の出力までを維持し、追加した確認・訂正・学習・再生成処理を廃止する。
 
@@ -56,8 +56,12 @@
 
 - [x] 現行サービスを停止し、設定・LaunchAgent・SQLiteをGit外に保管する。
 - [x] 現行文書を基本構成に揃え、旧確認・訂正の計画/仕様を廃止済みとして本書へリンクする。
-- [ ] Task 1の独立レビューと全体レビューを受け、必要な修正を完了する。
-- [ ] 全体レビュー後に主チェックアウトのmainへローカルfast-forwardし、固定依存を同期する。その実行元をLaunchAgentへ設定し、旧[memory]節はバックアップ後に設定から除く。基本入力・保存先・Notion先が不変であることを値比較する。
-- [ ] サービスを再起動し、実行パス・PID・単一worker・DB整合性・基本ジョブと旧修正表の不変を確認する。運用ファイルのハッシュ/件数を前後で照合する。
+- [x] Task 1の独立レビューと全体レビューを受け、必要な修正を完了する。
+- [x] 全体レビュー後に主チェックアウトのmainへローカルfast-forwardし、固定依存を同期する。その実行元をLaunchAgentへ設定し、旧[memory]節はバックアップ後に設定から除く。基本入力・保存先・Notion先が不変であることを値比較する。
+- [x] サービスを再起動し、実行パス・PID・単一worker・DB整合性・基本ジョブと旧修正表の不変を確認する。運用ファイルのハッシュ/件数を前後で照合する。
 - [x] 実データ本文を出さず既存Notion保存ページのreadbackを確認する。新規録音E2E未実施の場合はその点を明記する。
-- [ ] 実施結果を検証記録に残し、完了/未検証の境界を報告する。
+- [x] 実施結果を検証記録に残し、完了/未検証の境界を報告する。
+
+## 実施結果
+
+2026-10-26に主チェックアウトへ反映し、既存サービスを再開した。最終pytest108件・23subtests、Ruff、mypy成功。単一workerとheartbeat更新、既存400ファイル・旧15表の不変、12件done、Notion接続と既存ページ再取得を確認した。新たなiPhone実録音からのE2Eは未実施。[検証記録](../../verification.md)を参照。
