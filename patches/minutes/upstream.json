@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/silverstein/minutes.git",
+  "tag": "v0.30.10",
+  "commit": "8f4aa2fbeea7e7563341c334949d016053403d33",
+  "patches": ["0001-meeting-output.patch"],
+  "build_features": ["parakeet", "metal", "engine-sherpa"]
+}
