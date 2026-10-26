@@ -1,3 +1,18 @@
+# 2026-10-27 mainへのローカル統合
+
+レビュー済みの実装を`main`へfast-forwardで統合した。統合先のPython 3.13.0 / SQLite 3.51.0で判明したDB復元の互換性問題を`9b7c3a0`で修正し、独立レビュー後に統合した。**常駐workerは利用者の指示により停止済み。新方式の起動・実録音処理・Notion実書込み・pushは未実施**。
+
+- 統合先で`uv sync --locked`、pytest **210 passed**、Ruff成功、strict mypy **48 files**を確認した。pytestにはアーキテクチャ・clean wheelの検査も含む。
+- SQLite backup API後、退避先だけを`journal_mode=DELETE`にする。元DBのWAL設定・内容・権限・mtimeを保持し、復元先を通常の読取専用接続で検査できる。SQLite 3.51.0 / 3.47.1の両方で対象3件が成功し、復元後のWAL再開も確認した。
+- 統合前に旧workerをcommit `8649d3f`の固定checkoutへ一時移設した。最終的にはPID 6872を停止し、launchdの登録解除とworkerロック解放を確認した。LaunchAgentのplistは下記の旧実行先を保持している。
+- 設定ファイル、既存400成果物、旧memory 15表の不変とSQLiteの`quick_check=ok`を確認した。元からの`docs/development/python_conventions.md`の編集は、未コミットのまま保持した。作成済みの退避と統合前のstashは残し、追加バックアップは行っていない。
+
+残存plistの旧実行先は`/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`。このcheckoutはplistから参照される間は削除しない。新方式を起動する場合は[切替手順](operations/minutes-cutover.md)でbinary・モデル・設定と実行先を揃える。mainに統合しただけで新方式を起動したとは扱わない。
+
+変更版Minutesのarchiveとbuild sidecarは主checkoutの`.runtime/minutes-final-fix.tar.gz`と隣接ファイルへ保全した。Rust patchとbinary identityは次節の検証済み値から変更していない。
+
+---
+
 # 2026-10-27 最終統合レビュー後の修正検証
 
 任意のnative `source`を必須とする誤判定、成功時のcoverage footerの公開拒否、旧非公開markerの生成直前の反映漏れ、長文統合後の取消し済みToDo等の復活を修正した。独立した最終統合レビューと`c8ff6c9..5549d94`の限定再レビューを完了し、4指摘すべての解消と新規の問題がないことを確認した。**実録音・実Codex生成・実Notion書込み・モデル取得・稼働切替は未実施**。

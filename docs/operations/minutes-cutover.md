@@ -1,6 +1,6 @@
 # Minutes中心の処理への切替
 
-この版は隔離worktreeで実装・合成検証した。実録音、実Codex生成、実Notion書込み、モデル取得、常駐サービスの切替は未実施である。以下は別途切替を行う担当者向けの手順であり、実施記録ではない。
+この版は隔離worktreeで実装・合成検証後、主checkoutの`main`へローカル統合した。常駐workerは停止済みで、新方式は起動していない。実録音、実Codex生成、実Notion書込み、モデル取得、新方式への切替は未実施である。以下は別途切替を行う担当者向けの手順。ローカル統合と停止の実施記録は[検証記録](../verification.md)を参照する。
 
 ## 変更するものと保持するもの
 
@@ -8,7 +8,7 @@
 
 | 項目 | 切替時の値・扱い |
 | --- | --- |
-| 実装checkout | `/Users/ogatatakuya/.codex/worktrees/minutes-centered-pipeline/voice-minutes-pipeline`、`feature/minutes-centered-pipeline`。切替時にレビュー済みcommitを固定して記録する |
+| 実装checkout | `/Users/ogatatakuya/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline`、`main`。切替時にレビュー済みcommitを固定して記録する |
 | Minutesソース | v0.30.10、commit `8f4aa2fbeea7e7563341c334949d016053403d33` |
 | patch digest | `564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949` |
 | 検証済みarchive | 上記checkoutの`.runtime/minutes-final-fix.tar.gz`。SHA-256 `891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345`。隣の`.build.json`も必要 |
@@ -17,6 +17,8 @@
 | native設定の実効差分 | 出力先=`data/meetings`、認識=`whisper`/日本語、要約=`agent`/設定済みCodex、話者分離=`pyannote-rs`。利用者の認識モデルと保存先は保持。専用CODEX_HOME、実行時間制限、テンプレートを適用 |
 
 最終レビュー修正後の上記archiveを使う。以前の`.runtime/minutes-task2-final.tar.gz`は過去の成果物として保持し、今回上書きしていない。
+
+現在のLaunchAgent plistは旧commit `8649d3f`の固定checkout `/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`を参照する。launchdの登録は解除済み。この旧checkoutはplistの参照先を変更するまで保持し、新方式の起動前に下記手順で実行先を主checkoutへ揃える。
 
 公式stock binaryは逐語録の契約を持たず、このworkerは起動後の生成時に拒否する。通常installerの`--install-deps`だけでは本版の準備は完了しない。既存サービスを止める前に、下記のbinary・モデル・設定差分を揃える。
 
