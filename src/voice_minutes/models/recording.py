@@ -12,6 +12,7 @@ class Recording:
     job_id: str
     audio_path: Path
     recorded_at: datetime
+    recorded_at_text: str | None = None
 
     def __post_init__(self) -> None:
         """パスへ安全に使用できるIDと時差を確認する。"""

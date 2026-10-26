@@ -65,6 +65,7 @@ class FakeNotion:
                     "content"
                 ],
             }
+            page["properties"] = copy.deepcopy(body["properties"])
             self.pages.append(page)
             self.children[page["id"]] = []
             self.add(page["id"], body["children"])
@@ -72,6 +73,8 @@ class FakeNotion:
                 self.fail_after_create = False
                 raise TimeoutError()
             result = page
+        elif method == "GET" and path.startswith("pages/"):
+            result = next(p for p in self.pages if p["id"] == path.split("/")[1])
         elif method == "GET" and path.endswith("/children"):
             parent = path.split("/")[1]
             nodes = [i for i in self.children[parent] if not self.blocks[i]["in_trash"]]
@@ -159,6 +162,33 @@ class PublishingTests(unittest.TestCase):
             "job", "2026-10-24T18:00:00+09:00", record, resume=resume
         )
 
+    def publish_component(self, record, resume=False):
+        """架空の旧v2を新公開Componentへ渡す。"""
+        from datetime import datetime
+        from voice_minutes.components.notion_publishing import NotionPublishing
+        from voice_minutes.models.minutes import ArtifactRef
+        from voice_minutes.models.recording import Recording
+
+        path = self.cfg.data / "summaries/job.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record))
+        transcript = self.cfg.data / "transcripts/job.json"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(
+            json.dumps({"text": "".join(u["text"] for u in record["sources"])})
+        )
+        component = NotionPublishing(self.cfg)
+        component.client._token = "test-token"
+        component.client.opener = self.fake
+        recording = Recording(
+            "job",
+            self.cfg.data / "audio.wav",
+            datetime.fromisoformat("2026-10-24T18:00:00+09:00"),
+        )
+        return component.publish(
+            recording, ArtifactRef("job", path, "legacy_record"), resume=resume
+        )
+
     def test_large_nested_record_is_saved_and_verified_with_pagination(self):
         record = record_fixture("".join(f"項目{i:03}です。" for i in range(230)))
         entries = record["sections"][0]["entries"]
@@ -207,11 +237,10 @@ class PublishingTests(unittest.TestCase):
     def test_saved_append_with_lost_response_is_not_repeated(self):
         record = record_fixture("".join(f"項目{i:03}です。" for i in range(150)))
         self.fake.fail_after_append = True
-        with self.assertRaises(Uncertain):
-            self.publish(record)
+        self.assertEqual(self.publish_component(record).status, "reconcile")
         first_saved = len(self.fake.children["page-1"])
-        page = self.publish(record, resume=True)
-        text = "\n".join(self.fake.text(page["id"]))
+        page = self.publish_component(record, resume=True)
+        text = "\n".join(self.fake.text(page.page_id))
         self.assertGreater(first_saved, 1)
         self.assertEqual(text.count("項目000です。"), 1)
         self.assertEqual(text.count("項目149です。"), 1)
@@ -220,11 +249,11 @@ class PublishingTests(unittest.TestCase):
     def test_unsaved_sent_append_remains_uncertain_without_retry(self):
         record = record_fixture()
         self.fake.fail_before_append = True
-        with self.assertRaises(Uncertain):
-            self.publish(record)
+        self.assertEqual(self.publish_component(record).status, "reconcile")
         for _ in range(2):
-            with self.assertRaises(Uncertain):
-                self.publish(record, resume=True)
+            self.assertEqual(
+                self.publish_component(record, resume=True).status, "reconcile"
+            )
         self.assertEqual(self.fake.append_count, 1)
 
     def test_created_page_with_lost_response_is_recovered(self):
@@ -245,26 +274,23 @@ class PublishingTests(unittest.TestCase):
     def test_changed_content_or_lost_manifest_is_not_adopted(self):
         record = record_fixture()
         self.fake.fail_after_append = True
-        with self.assertRaises(Uncertain):
-            self.publish(record)
+        self.assertEqual(self.publish_component(record).status, "reconcile")
         changed = copy.deepcopy(record)
         changed["summary"]["overview"] = "内容を変えた。"
-        with self.assertRaises(Permanent):
-            self.publish(changed, resume=True)
+        self.assertEqual(self.publish_component(changed, resume=True).status, "blocked")
         (self.cfg.data / "summaries/job.publish.json").unlink()
-        with self.assertRaises(Uncertain):
-            self.publish(record, resume=True)
+        self.assertEqual(
+            self.publish_component(record, resume=True).status, "reconcile"
+        )
         self.assertEqual(len(self.fake.pages), 1)
 
     def test_mismatching_remote_content_is_not_overwritten(self):
         self.fake.fail_after_append = True
         record = record_fixture()
-        with self.assertRaises(Uncertain):
-            self.publish(record)
+        self.assertEqual(self.publish_component(record).status, "reconcile")
         node = self.fake.blocks[self.fake.children["page-1"][1]]
         node[node["type"]]["rich_text"][0]["text"]["content"] = "人間の変更"
-        with self.assertRaises(Permanent):
-            self.publish(record, resume=True)
+        self.assertEqual(self.publish_component(record, resume=True).status, "blocked")
         self.assertEqual(self.fake.append_count, 1)
 
     def test_corrupted_manifest_cannot_publish_different_blocks(self):

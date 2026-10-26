@@ -1,22 +1,23 @@
 from __future__ import annotations
 
 import json
-import getpass
 import math
 import os
 import signal
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.request
-from datetime import datetime
 from collections.abc import Mapping, Sequence
 from typing import Any, TYPE_CHECKING
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
-from .pipeline import Permanent, Retryable, Uncertain, atomic_json
+from .pipeline import Permanent, Retryable, atomic_json
+from .clients.notion import NotionClient as HTTPNotionClient
+from .components.legacy_records import (
+    page_payload,
+    validate_summary as validate_summary,
+)
 from .prompts import DETAIL_PROMPT as PROMPT
 
 if TYPE_CHECKING:
@@ -33,15 +34,6 @@ def cancel_active_child():
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-
-
-def validate_summary(value):
-    if value.get("version") == 2:
-        from .records import validate_record
-
-        validate_record(value)
-        return
-    Draft202012Validator(json.loads(SCHEMA.read_text())).validate(value)
 
 
 def run_private(
@@ -372,150 +364,14 @@ class CodexSummarizer:
         return self.detailed(transcript)
 
 
-def rich(text):
-    return [
-        {"type": "text", "text": {"content": text[i : i + 1900]}}
-        for i in range(0, len(text), 1900)
-    ]
-
-
-def page_payload(data_source_id, job_id, recorded_at, s):
-    validate_summary(s)
-    detailed = s.get("version") == 2
-    if detailed:
-        s = s["summary"]
-        recorded_at = (
-            datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
-            .date()
-            .isoformat()
-        )
-
-    def block(kind, text, **more):
-        return {
-            "object": "block",
-            "type": kind,
-            kind: {"rich_text": rich(text), **more},
-        }
-
-    payload = {
-        "parent": {"type": "data_source_id", "data_source_id": data_source_id},
-        "properties": {
-            "タイトル": {"title": rich(s["title"])},
-            "録音日時": {"date": {"start": recorded_at}},
-            "カテゴリ": {"multi_select": [{"name": s["category"]}]},
-            "参加者": {
-                "multi_select": [{"name": v} for v in dict.fromkeys(s["participants"])]
-            },
-            "ToDo有無": {"checkbox": bool(s["todos"])},
-            "処理ID": {"rich_text": rich(job_id)},
-        },
-    }
-    if detailed:
-        return payload | {"children": [block("paragraph", "記録を整理中")]}
-    children = [block("heading_2", "概要"), block("paragraph", s["overview"])]
-    sections = [
-        ("重要な論点", "topics"),
-        ("決定事項", "decisions"),
-        ("未決事項", "open_questions"),
-        ("アイデア・気づき", "ideas"),
-        ("不確実な情報", "uncertainties"),
-    ]
-    for title, key in sections:
-        if s[key]:
-            children.append(block("heading_2", title))
-            children.extend(block("bulleted_list_item", v) for v in s[key])
-    if s["todos"]:
-        children.append(block("heading_2", "ToDo"))
-        for t in s["todos"]:
-            details = " / ".join(v for v in [t["assignee"], t["due"]] if v)
-            children.append(
-                block(
-                    "to_do",
-                    t["task"] + ("（" + details + "）" if details else ""),
-                    checked=False,
-                )
-            )
-    children.append(
-        block(
-            "paragraph",
-            "AIによる整理です。聞き取りと要約の誤りは原音で確認してください。",
-        )
-    )
-    return payload | {"children": children}
-
-
-class NotionClient:
-    def __init__(self, cfg, token=None, opener=None):
-        self.cfg, self._token = cfg, token
-        self.opener = opener or urllib.request.urlopen
-        self.last_request = 0
-
-    def token(self):
-        if self._token is None:
-            self._token = run_private(
-                [
-                    "/usr/bin/security",
-                    "find-generic-password",
-                    "-s",
-                    "voice-minutes-pipeline.notion",
-                    "-a",
-                    getpass.getuser(),
-                    "-w",
-                ],
-                timeout=30,
-            ).strip()
-        if not self._token:
-            raise Permanent("notion_missing_token")
-        return self._token
-
-    def request(self, method, path, body=None, *, write=False):
-        wait = max(0, 0.4 - (time.monotonic() - self.last_request))
-        if wait:
-            time.sleep(wait)
-        req = urllib.request.Request(
-            "https://api.notion.com/v1/" + path,
-            data=json.dumps(body, ensure_ascii=False).encode()
-            if body is not None
-            else None,
-            method=method,
-            headers={
-                "Authorization": "Bearer " + self.token(),
-                "Notion-Version": "2026-03-11",
-                "Content-Type": "application/json",
-            },
-        )
-        self.last_request = time.monotonic()
-        try:
-            with self.opener(req, timeout=45) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            if e.code in {429, 529}:
-                try:
-                    delay = float(e.headers.get("Retry-After", "60"))
-                except ValueError:
-                    delay = 60
-                raise Retryable("notion_rate_limit", delay=delay) from None
-            if e.code >= 500 or e.code == 408:
-                raise (Uncertain if write else Retryable)(
-                    "notion_http_" + str(e.code)
-                ) from None
-            raise Permanent("notion_http_" + str(e.code)) from None
-        except (OSError, TimeoutError, ValueError):
-            raise (Uncertain if write else Retryable)("notion_transport") from None
+class NotionClient(HTTPNotionClient):
+    """旧worker向けの公開APIを維持する互換入口。"""
 
     def find(self, job_id):
-        result = self.request(
-            "POST",
-            f"data_sources/{self.cfg.data_source_id}/query",
-            {
-                "filter": {"property": "処理ID", "rich_text": {"equals": job_id}},
-                "page_size": 2,
-            },
-        )
-        pages = result["results"]
-        if len(pages) > 1:
-            raise Permanent("notion_duplicate_existing")
-        return pages[0] if pages else None
+        """旧呼出元へ一意なpageを返す。"""
+        from .components.notion_publishing import find_page
+
+        return find_page(self, job_id)
 
     def create(self, job_id, recorded_at, summary):
         return self.request(
