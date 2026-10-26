@@ -1,3 +1,39 @@
+# 2026-10-27 Minutes中心の処理の実装・合成検証
+
+隔離worktree `feature/minutes-centered-pipeline`で新しい生成・公開経路を実装し、架空データによる検証とPython配布buildを確認した。**実録音・実Codex生成・実Notion書込み・モデルdownload・常駐サービス切替は未実施**。独立した統合レビューは親側で行う。
+
+## 合成検証
+
+- `tests/test_process_flow.py::test_minutes_process_restart_publishes_once`はJPR相当の到着、代替ffprobeとMinutesの実プロセス、native成果物保存、既存FakeNotionの追記成功後の応答断、新しいPipelineでの再開を通す。`(process_calls, created_pages) == (1, 1)`、220発言の原順全文、応答階層、ページネーション、manifest完了とDB doneを確認した。実Minutes/Codexによる内容生成の検証ではない。
+- `tests/test_backup.py::test_backup_restores_native_and_legacy_artifacts`は別の一時領域へ復元し、原音・旧成果物/manifest・native JSON/Markdown/private状態・設定/template・binaryとsidecarのSHA-256一致、SQLite integrity、元の参照先を確認した。元データの内容・権限・mtime、復元先status実行前後のDB内容・権限・mtimeも一致した。認証とmodelsはコピーしない。設定した独自モデル保存先の除外も検証した。
+- 通常installerを代替subprocessで実行し、既存VMP/native設定、large-v3選択モデル、専用/通常Codex認証、Notion先のsentinelが変わらないことを確認した。`setup --model medium --download-only`の維持を検査し、実downloadは行っていない。`process --help`の照合は固定nativeの`--content-type`契約へ修正した。
+- backup CLIの二重lockを回帰試験で検出し、CLIだけが既存worker lockを一度取得する契約へ揃えた。旧basic-pipeline回帰のSQLite接続未closeもtracemallocで特定し、明示closeへ修正した。
+
+## 実行結果
+
+| 検査 | 結果 |
+| --- | --- |
+| `uv sync --locked` | 成功、21 packages resolved / 20 audited |
+| `uv run --locked python -m pytest tests` | 196 passed |
+| `uv run --locked python -m unittest discover -s tests -v` | 77 tests / OK、最終実行でResourceWarningなし |
+| `uv run --locked ruff check src scripts tests` | All checks passed |
+| `uv run --locked mypy --strict src/voice_minutes` | 48 source files、問題なし |
+| `uv run --locked python -m pytest tests/test_architecture.py tests/test_packaging.py` | 7 passed。全pytestにも含む |
+| `uv build` | sdist・wheel成功 |
+| `git diff --check` | 成功 |
+
+unittest discoverはpytest形式の試験を実行しないため、196件の全検査はpytestの結果を参照する。ローカルarchiveのRust build・専用HOMEへの導入・plugin ABI検証は先行Taskで実施した証跡を引き継いだ。Rust patchは変更しておらず今回再buildしていない。native core全体の既知のbaseline失敗10件を、Python試験の成功によって解消済みとは扱わない。
+
+Make/CI・設計判断索引・成果物横断検証文書の不在は既存checkoutの欠落として扱い、別プロジェクトのコマンドや承認を今回の成功条件へ補っていない。Python規約の元checkoutの他者編集は変更していない。
+
+## 稼働へ反映する前に
+
+変更版binary・設定差分・モデル準備・単一worker停止後のbackup・未完了引継ぎ・起動確認・現在の公開状態を保つrollbackは[Minutes切替手順](operations/minutes-cutover.md)にまとめた。ファイルの存在、合成の全文一致、ローカルbuildは認識・話者推定・実発言保持の精度を証明しない。
+
+以下は切替前の旧構成の過去の実施記録であり、本版の稼働結果ではない。
+
+---
+
 # 2026-10-26 基本パイプラインへの復帰
 
 確認・訂正・学習・訂正後の再生成を実行経路から外し、通常ASRのメモリ保護を残した基本構成へ切り替えた。既存の単一常駐サービスを再開した。

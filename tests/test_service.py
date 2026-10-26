@@ -28,11 +28,11 @@ class ServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "voice_minutes.clients.maintenance.subprocess.run",
+                "voice_minutes.clients.worker.subprocess.run",
                 side_effect=launchctl,
             ),
-            patch("voice_minutes.clients.maintenance.time.sleep") as sleep,
-            patch("voice_minutes.clients.maintenance.Path.is_file", return_value=True),
+            patch("voice_minutes.clients.worker.time.sleep") as sleep,
+            patch("voice_minutes.clients.worker.Path.is_file", return_value=True),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):

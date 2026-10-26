@@ -1,8 +1,8 @@
 # 運用・障害対応
 
-以下はリポジトリのディレクトリで実行します。
+以下は実際に実行しているリポジトリのディレクトリで実行します。新方式の導入・切替・rollbackは[Minutes切替手順](operations/minutes-cutover.md)を先に確認してください。新方式の稼働切替は未実施です。
 
-このMacの常駐サービスは、2026-10-26の切替以降、主チェックアウトの `~/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline/` を実行元にしています。LaunchAgentの`WorkingDirectory`と`ProgramArguments`が実際の実行元です。旧確認・訂正用worktreeからサービスを起動しないでください。
+2026-10-26の旧構成の実施記録では、常駐サービスは主チェックアウトの `~/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline/` を実行元としていました。現在の実行先は切替時に再確認します。LaunchAgentの`WorkingDirectory`と`ProgramArguments`が実際の実行元です。旧確認・訂正用worktreeからサービスを起動しないでください。
 
 ## 確認・訂正機能の廃止
 
@@ -21,11 +21,11 @@
 | stage | 意味 |
 |---|---|
 | queued | ハッシュ検証済み、ローカル音声確保済み |
-| transcribed | ASR完了。クラウド無効ならここで待機 |
+| transcribed | 旧ASR完了。保存済み議事録があれば再利用し、なければMinutes生成へ進む |
 | summarized | 会話記録の生成完了、Notion待ち。旧形式は要約完了 |
 | publishing | ページ作成・詳細の分割保存・読み返し中。成否不明の書き込みは照合を継続 |
-| done | 新形式は全内容の読み返しまで完了。旧形式はページID・URL確定 |
-| local_done | private指定。文字起こしのみ保存 |
+| done | 保存済み公開結果を維持し、再生成・再投稿しない |
+| local_done | 旧privateの完了状態。新しい生成・公開へ進めない |
 
 `attempts`、`error_code`、`blocked`も確認できます。最大12回失敗すると、その録音を停止して他の録音を処理します。`publishing`は二重作成せず照合を継続します。
 
@@ -132,10 +132,9 @@ Time MachineでApplication Support以下とリポジトリをバックアップ�
 ./scripts/vmp service start
 ```
 
-保存先は**新規フォルダ**を指定。原音・文字起こし・要約・SQLiteバックアップ・設定を保存します。モデルとCodex認証は含めません。トークンはKeychainからエクスポートしません。
+保存先は**dataの外にある新規フォルダ**を指定します。原音・新旧成果物・投稿manifest、nativeのprivate状態、整合したSQLite、元/実効設定、必要template、使用binary・library・build sidecarとSHA-256一覧を保存します。modelsとCodex認証は含めません。Keychainもexportしません。LaunchAgentは切替時に別途退避します。
 
-移行時：コードを移す→installをno-startで実行→データとSQLiteを復元→config内の各パスを新Macに合わせる→Notion接続とCodexに再ログイン→モデルを再取得→healthcheck→service start。
-SQLite内の音声参照は`audio/`内のファイル名なので、データディレクトリを移動しても引き継げます。
+復元確認・実パスの変更・モデル再取得・未完了ジョブの引継ぎは[切替手順](operations/minutes-cutover.md)に従います。native snapshotやDB内の絶対参照は自動で書き換えません。切替後の公開状態を保持し、過去DBへ上書きして戻さないでください。
 
 ## ログ・保持
 

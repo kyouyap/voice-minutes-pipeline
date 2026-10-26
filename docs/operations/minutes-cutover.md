@@ -1,0 +1,83 @@
+# Minutes中心の処理への切替
+
+この版は隔離worktreeで実装・合成検証した。実録音、実Codex生成、実Notion書込み、モデル取得、常駐サービスの切替は未実施である。以下は別途切替を行う担当者向けの手順であり、実施記録ではない。
+
+## 変更するものと保持するもの
+
+新規録音は変更版Minutesの`process`で生成し、`get --json`の結果を保存してNotionへ渡す。旧独自生成は呼ばない。旧v1/v2成果物と投稿manifest、完了済みページ、旧非公開意図、旧memory表と未反映行は保持する。
+
+| 項目 | 切替時の値・扱い |
+| --- | --- |
+| 実装checkout | `/Users/ogatatakuya/.codex/worktrees/minutes-centered-pipeline/voice-minutes-pipeline`、`feature/minutes-centered-pipeline`。切替時にレビュー済みcommitを固定して記録する |
+| Minutesソース | v0.30.10、commit `8f4aa2fbeea7e7563341c334949d016053403d33` |
+| patch digest | `20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764` |
+| 検証済みarchive | 上記checkoutの`.runtime/minutes-task2-final.tar.gz`。SHA-256 `b2cacc6d0cfc4b431683c68502d81b320812939621cf7c4a2c8e9c4ef0e281d5`。隣の`.build.json`も必要 |
+| 変更するVMP設定 | `[processing].minutes_bin`のみを上記digest付き導入先へ変更。入力先・data・logs・Notion先・cloud許可・Codexモデル・認証は引き継ぐ |
+| 元native設定 | `data/minutes-config.toml`を保持。workerは読み込んだ値から`data/minutes/config.toml`を生成する |
+| native設定の実効差分 | 出力先=`data/meetings`、認識=`whisper`/日本語、要約=`agent`/設定済みCodex、話者分離=`pyannote-rs`。利用者の認識モデルと保存先は保持。専用CODEX_HOME、実行時間制限、テンプレートを適用 |
+
+公式stock binaryは逐語録の契約を持たず、このworkerは起動後の生成時に拒否する。通常installerの`--install-deps`だけでは本版の準備は完了しない。既存サービスを止める前に、下記のbinary・モデル・設定差分を揃える。
+
+## 停止前の準備
+
+1. 切替用checkoutで`uv sync --locked`を実行し、レビュー済みcommit、旧checkout、旧commit、LaunchAgentの`ProgramArguments`/`WorkingDirectory`を作業記録へ残す。元checkoutを上書きしない。
+2. ローカルarchiveのdigest・隣接sidecarを確認して、別版のディレクトリへ導入する。この操作は設定・認証・LaunchAgentを変更しない。
+
+   ```sh
+   uv run --locked python scripts/install.py --minutes-only \
+     --minutes-archive .runtime/minutes-task2-final.tar.gz \
+     --minutes-sha256 b2cacc6d0cfc4b431683c68502d81b320812939621cf7c4a2c8e9c4ef0e281d5
+   ```
+
+3. 導入先の`minutes --version`の先頭行が次と一致することを確認する。release URLの後続行は判定に使わない。
+
+   ```text
+   minutes 0.30.10-vmp.20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764
+   ```
+
+4. モデル保存先を確認する。認識モデルは元native設定の`transcription.model`/`model_path`を維持する。話者分離用の`diarization.model_path`は絶対パスで明示し、実効設定が未作成なら元native設定で`model="legacy"`とともに指定する。未指定なら両方の実効保存先は`data/minutes/models`となる。
+5. 話者分離モデルを標準CLIで準備する。次はdownloadを伴う手順であり、本変更の検証では実行していない。`MINUTES_CONFIG_PATH`には上でmodel_pathを揃えた設定を使う。worker開始後は`data/minutes/config.toml`が同じ保存先を指すことを確認する。
+
+   ```sh
+   MINUTES_CONFIG_PATH="$VMP_DATA/minutes-config.toml" \
+   MINUTES_DATA_DIR="$VMP_DATA/minutes" \
+     "$VMP_MINUTES" setup --model legacy --diarization
+   ```
+
+   `VMP_DATA`は現在のdata絶対パス、`VMP_MINUTES`は次の導入先を事前に指定する。`~/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10-vmp.20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764/minutes`。設定した話者モデル保存先に`segmentation-3.0.onnx`と`wespeaker_en_voxceleb_CAM++.onnx`があり、workerユーザーが読めることを確認する。`process`は不足ONNXを自動取得しない。ファイル確認は精度評価ではない。
+
+新規導入の場合も通常installerは`--no-start`を付けて実行し、上記archive導入と`minutes_bin`設定、モデルと専用ChatGPT認証・Notion設定の確認を済ませてから起動する。通常installerの`setup --model medium --download-only`は選択済みモデル設定を変更しないが、mediumや不足VADのファイルを追加し得る。選択モデルを削除する手順にはしない。
+
+## 単一workerの停止と保全
+
+1. 現在の実行checkoutから`./scripts/vmp service stop`を実行する。launchdの登録解除、旧PIDと子プロセスの終了、worker lock解放を確認する。KeepAliveがあるため、SIGTERMだけで停止済みとはしない。
+2. 未処理一覧を`status`で保存し、`publishing`のmanifestと公開先IDを確認する。成否不明はそのまま照合待ちとして引き継ぎ、manifestを削除しない。
+3. 新checkoutのCLIを現在の設定で実行し、新規の外部退避先へbackupする。
+
+   ```sh
+   ./scripts/vmp --config "$VMP_DATA/config.toml" backup /Volumes/Backup/vmp-before-minutes-cutover
+   ```
+
+   backup CLIはworker lockを取得する。原音、旧文字起こし・議事録、投稿manifest、native JSON/Markdown/private状態、SQLite snapshot、元・実効設定、必要template、実行binary・同梱library・build sidecar・SHA-256 manifestを保存する。専用Codex認証とmodelsは含めない。Keychainもexportしない。認証は専用の既存領域を保持し、紛失時は再ログインする。モデルは再取得可能なものとして保存先を記録する。
+4. plistと旧/新commit・archive sidecarを同じ保護された退避先へ別途保存する。`backup`はLaunchAgentを自動保存しない。元dataと退避先のSHA-256 manifest、各SQLiteの`PRAGMA integrity_check`、原音・旧manifest・native参照先が揃っていることを確認する。
+5. 別の私有一時領域へ退避内容をコピーして復元確認する。設定のdataだけをその領域に向け、`status`がDB内容・権限・mtimeを変えないことを確認する。workerは起動しない。保存済みJSON/DB内の絶対参照は元の場所を保持するため、別領域での`status`成功を生成・投稿の復旧成功とは扱わない。本復旧では元のパスに戻すか、別途参照移設を検証する。
+
+## 設定変更と起動確認
+
+1. 停止を維持したまま、`config.toml`の`[processing].minutes_bin`を変更版の絶対パスへ変更する。変更前後で他の設定値、元nativeモデル選択、専用認証、Notionのdatabase/data sourceが一致することを確認する。credential本文は記録しない。
+2. plistの`ProgramArguments[0]`を切替用checkoutの`.venv/bin/python`、`WorkingDirectory`を同じcheckoutへ向ける。設定引数は既存configの絶対パスを維持する。plistの他の値を保持する。通常installerの再実行で設定一式を置き換えない。
+3. `./scripts/vmp healthcheck`で導入状態を確認する。これはONNXの準備や実録音の成功まで証明しない。送信許可・専用ChatGPT認証・認識モデル・ONNX・binary identityを個別に確認する。
+4. `./scripts/vmp service start`を一度実行する。launchdの実行先、PID、workerが一つであること、heartbeatの継続、lock、SQLite integrityとjobs、保存先を確認する。
+5. `done`は既存ページを維持し、旧議事録がある未完了ジョブは旧成果物から公開を再開することを確認する。旧非公開・`local_done`は送信しない。`publishing`で成果物が欠損・破損する場合は再生成せず保留する。未生成ジョブだけ新方式へ進む。
+6. 実録音の確認を別途行う場合、対象処理IDを決め、原音→native Markdown/get JSON→Notion一ページ→読み戻し→DB doneを追う。実録音・外部書込みの実施記録と合成試験の結果は分ける。
+
+## 戻す条件と手順
+
+起動先不一致、二重worker、繰り返す生成保留、native成果物やNotionとの不整合が出たら、まず停止して調査する。モデル不足や認証切れは、その条件の復旧で済むかを判断する。
+
+1. 新workerと子プロセスを止め、**切替後の現在のDB、旧/native成果物、投稿manifest、公開先ID・URL、設定とplistを新しい退避先に保全する**。既に送信した部分も含めてNotionの現状を読み戻す。切替前backupを現在dataへ上書きしない。
+2. 新方式で生成・投稿を始めたジョブのIDを確定する。旧workerがnative成果物を再生成・重複投稿しないよう、停止中の現在DBで該当未完了行を`blocked=1`へ保留する。stage、notion_id、URL、manifest、成果物は保持する。変更対象ID・変更前の行・変更理由を私有の作業記録へ残す。対象不明ならworkerを止めたままにする。
+3. 旧code・旧binary設定・旧plistへ戻す場合も、現在の公開状態を保持したDBと成果物を使う。切替前DBへの単純復元は行わない。旧codeが現在状態を安全に扱えない場合は起動せず、照合・移行方法を別途決める。
+4. 復帰後は実行checkout・PID・heartbeat・DB・既存ページ・保留対象を確認する。新方式で保存・投稿した状態を消して「切替前へ戻った」としない。元バックアップは復元材料として残し、復帰操作そのものを別の実施記録にする。
+
+旧形式互換は、未完了の旧ジョブがなく、既存backupの復旧で不要と確認するまで残す。撤去は別変更で扱い、自動削除期限は設けない。

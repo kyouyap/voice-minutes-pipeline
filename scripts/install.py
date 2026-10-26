@@ -328,8 +328,8 @@ def main():
             text=True,
             check=True,
         ).stdout
-        if "--type" not in help_text:
-            raise SystemExit("Update Minutes: process --type is required")
+        if "--content-type" not in help_text:
+            raise SystemExit("Update Minutes: process --content-type is required")
     else:
         python = ROOT / ".venv/bin/python"
     binaries = {

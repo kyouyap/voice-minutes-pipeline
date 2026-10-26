@@ -1,5 +1,6 @@
 """旧設定と未反映訂正を保持したまま基本処理だけが動くことを確認する。"""
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -42,7 +43,7 @@ class BasicPipelineRollbackTests(unittest.TestCase):
                 "memory_questions",
                 "memory_mappings",
             )
-            with sqlite3.connect(cfg.data / "state.sqlite3") as db:
+            with closing(sqlite3.connect(cfg.data / "state.sqlite3")) as db:
                 db.executescript("""
                     CREATE TABLE memory_outbox(scope TEXT,id TEXT,kind TEXT,state TEXT,
                         payload TEXT,result TEXT,next_attempt REAL,attempts INTEGER);
