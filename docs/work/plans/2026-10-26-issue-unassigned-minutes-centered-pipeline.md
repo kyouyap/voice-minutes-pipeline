@@ -61,14 +61,14 @@ Task 1 → 2 → 3 → 4 → 5 → 6の順で進める。Task 1・2はMinutesの
 - 保存形式: 既存のMarkdown＋frontmatterを維持し、frontmatterに任意の`category`、本文に`## Edited Transcript`、`## Uncertainties`を追加。既存`## Transcript`は生の文字起こしとして保持する。`get --json`の既存frontmatter/body契約を使う。
 - 逐語録の構文: 話題はH3、発言は`- 元の話者ラベル: 発言`、応答は最大3段の箇条書き。元のラベルは名前へ置き換えず、話者不明の場合だけ`話者不明`を使う。
 
-- [ ] **1. 合成した返答のparse・format・再読込テストを書く。** 要点と概要が両方残り、逐語録の話者・日本語・3段の字下げが保持されること。`## Transcript`と`## Edited Transcript`を取り違えず、同名節の重複は不正とすること。
-- [ ] **2. 長文用の代替runnerテストを書く。** 部分A・Bの逐語録がその順で一度ずつ残り、reduceへ送る入力には逐語録が含まれないこと。map/reduceの失敗、空の逐語録、出力切断時は完成結果を返さないこと。
-- [ ] **3. upstreamの対象テストを実行し、追加契約で失敗することを確認する。** `cargo test -p minutes-core summarize::tests`と`cargo test -p minutes-core markdown::tests`。既存テスト失敗と新しい失敗を分けて記録する。
-- [ ] **4. 既存の生成・parse・formatを拡張する。** 全実質発言を残す具体的な指示をテンプレートへ記載し、概要・要点・決定・ToDo・未決・不確実な情報と逐語録を区別する。旧独自JSONを移植しない。名前の推定は既存話者対応付けを使い、逐語録の元ラベルは保持する。
-- [ ] **5. 既存分割を調整する。** 初期値案はsource chunkを16,000 bytes、単一返答上限を64,000 bytesとし、既存の最大32 source chunks・全64 callsを保つ。部分逐語録はparsed結果から原順に連結し、まとめだけを既存reduceへ渡す。生成全体が失敗した場合は次回に生成を再試行し、新しい部分生成キャッシュは作らない。
-- [ ] **6. 既存の保存・再要約経路へ新項目を通す。** `pipeline.rs`からcategoryをfrontmatterへ渡す。`resummarize::render_ai_body`と`AI_SECTIONS`にも専用節を加え、既存APIで再要約しても旧逐語録が重複・残留しないようにする。このリポジトリの通常業務に再要約工程は追加しない。
-- [ ] **7. 対象テストとRust全体の検査を実行する。** `cargo test -p minutes-core`、`cargo fmt --all -- --check`、対象featureを指定した`cargo check -p minutes-cli --features parakeet,metal,engine-sherpa`。パッチを元の固定commitへ適用し直しても同じ検査が通ることを確認する。
-- [ ] **8. 差分と自己レビュー結果を独立reviewerへ渡し、修正後にTask 1だけをコミットする。** レビューでは指示文の網羅、構造保持、部分結果の拒否を確認する。モデルの発言保持精度が確認済みとは報告しない。
+- [x] **1. 合成した返答のparse・format・再読込テストを書く。** 要点と概要が両方残り、逐語録の話者・日本語・3段の字下げが保持されること。`## Transcript`と`## Edited Transcript`を取り違えず、同名節の重複は不正とすること。
+- [x] **2. 長文用の代替runnerテストを書く。** 部分A・Bの逐語録がその順で一度ずつ残り、reduceへ送る入力には逐語録が含まれないこと。map/reduceの失敗、空の逐語録、出力切断時は完成結果を返さないこと。
+- [x] **3. upstreamの対象テストを実行し、追加契約で失敗することを確認する。** `cargo test -p minutes-core summarize::tests`と`cargo test -p minutes-core markdown::tests`。既存テスト失敗と新しい失敗を分けて記録する。
+- [x] **4. 既存の生成・parse・formatを拡張する。** 全実質発言を残す具体的な指示をテンプレートへ記載し、概要・要点・決定・ToDo・未決・不確実な情報と逐語録を区別する。旧独自JSONを移植しない。名前の推定は既存話者対応付けを使い、逐語録の元ラベルは保持する。
+- [x] **5. 既存分割を調整する。** 初期値案はsource chunkを16,000 bytes、単一返答上限を64,000 bytesとし、既存の最大32 source chunks・全64 callsを保つ。部分逐語録はparsed結果から原順に連結し、まとめだけを既存reduceへ渡す。生成全体が失敗した場合は次回に生成を再試行し、新しい部分生成キャッシュは作らない。
+- [x] **6. 既存の保存・再要約経路へ新項目を通す。** `pipeline.rs`からcategoryをfrontmatterへ渡す。`resummarize::render_ai_body`と`AI_SECTIONS`にも専用節を加え、既存APIで再要約しても旧逐語録が重複・残留しないようにする。このリポジトリの通常業務に再要約工程は追加しない。
+- [x] **7. 対象テストとRust全体の検査を実行する。** `cargo test -p minutes-core`、`cargo fmt --all -- --check`、対象featureを指定した`cargo check -p minutes-cli --features parakeet,metal,engine-sherpa`。パッチを元の固定commitへ適用し直しても同じ検査が通ることを確認する。
+- [x] **8. 差分と自己レビュー結果を独立reviewerへ渡し、修正後にTask 1だけをコミットする。** レビューでは指示文の網羅、構造保持、部分結果の拒否を確認する。モデルの発言保持精度が確認済みとは報告しない。
 
 録音時間は約2時間を想定するが、Minutesのdiarizationには現状7,200秒の上限がある。実装では秒数の端数を含む約2時間の入力を扱う案として上限7,500秒を提案し、割当てを伴わない境界テストを追加する。既存の資源保護を外して上限を広げない。対応に新しい音声分割・統合方式が必要と分かった場合は、正本の複雑化時の再検討条件に従う。
 
