@@ -115,7 +115,8 @@ class ResourcePolicyTests(unittest.TestCase):
                         "VALUES('r','r.wav','2026-10-25','local',1)"
                     )
                 for now in range(0, 1505, 301):
-                    pipeline.tick(now)
+                    with patch("voice_minutes.pipeline.time.time", return_value=now):
+                        pipeline.tick(now)
                     row = pipeline.state.rows()[0]
                     self.assertEqual(row["blocked"], 0)
                     self.assertEqual(row["attempts"], 1)
@@ -124,6 +125,47 @@ class ResourcePolicyTests(unittest.TestCase):
                 unavailable = False
                 pipeline.tick(row["next_attempt"])
                 self.assertEqual(pipeline.state.rows()[0]["stage"], "local_done")
+
+    def test_resource_wait_starts_when_long_running_asr_stops(self) -> None:
+        """Given ASR中に時間経過、When 資源待ち、Then 中断後300秒待機する。"""
+        for code in ("resource_memory_pressure", "resource_memory_status_unavailable"):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                cfg = Config(
+                    root / "inbox", root / "data", root / "logs", max_attempts=2
+                )
+                calls: list[Path] = []
+                with patch(
+                    "voice_minutes.pipeline.time.time", return_value=1000
+                ) as clock:
+
+                    def transcribe(path: Path) -> dict[str, object]:
+                        """初回ASR中に800秒進み、次の実行では復帰する。"""
+                        calls.append(path)
+                        if len(calls) == 1:
+                            clock.return_value = 1800
+                            raise Retryable(code, delay=300)
+                        return {"text": "合成音声", "segments": []}
+
+                    pipeline = Pipeline(cfg, transcribe, None, None)
+                    self.addCleanup(pipeline.state.close)
+                    with pipeline.state.db:
+                        pipeline.state.db.execute(
+                            "INSERT INTO jobs(id,audio,recorded_at,visibility,attempts) "
+                            "VALUES('r','r.wav','2026-10-25','local',1)"
+                        )
+                    pipeline.tick()
+                    row = pipeline.state.rows()[0]
+                    self.assertEqual(row["next_attempt"], 2100)
+                    self.assertEqual(row["attempts"], 1)
+                    self.assertEqual(row["blocked"], 0)
+                    clock.return_value = 2099
+                    pipeline.tick()
+                    self.assertEqual(len(calls), 1)
+                    clock.return_value = 2100
+                    pipeline.tick()
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(pipeline.state.rows()[0]["stage"], "local_done")
 
     def test_low_memory_never_starts_the_speech_process(self) -> None:
         """Given 空きメモリ不足、When 起動、Then 子プロセスを開始しない。"""

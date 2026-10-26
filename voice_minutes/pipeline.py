@@ -460,7 +460,7 @@ class Pipeline:
                 ):
                     self.state.update(
                         job_id,
-                        next_attempt=now + max(getattr(e, "delay", 300), 300),
+                        next_attempt=time.time() + max(getattr(e, "delay", 300), 300),
                         error_code=code,
                         blocked=0,
                     )
