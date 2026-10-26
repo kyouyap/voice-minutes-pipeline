@@ -1,4 +1,6 @@
-"""工程間で共有する公開例外。"""
+"""工程間で共有する公開例外とジョブ値。"""
+
+from dataclasses import dataclass
 
 
 class Retryable(Exception):
@@ -20,3 +22,21 @@ class Permanent(Retryable):
 
 class GenerationPending(Retryable):
     """議事録が完成しておらず、公開を保留する。"""
+
+
+@dataclass
+class Job:
+    """既存jobs行の保存値を維持する状態。"""
+
+    id: str
+    audio: str
+    recorded_at: str
+    visibility: str
+    stage: str = "queued"
+    attempts: int = 0
+    next_attempt: float = 0
+    error_code: str | None = None
+    notion_id: str | None = None
+    notion_url: str | None = None
+    blocked: int = 0
+    updated_at: float = 0

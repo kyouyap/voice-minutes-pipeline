@@ -28,15 +28,23 @@ class HealthcheckTests(unittest.TestCase):
                 name = "ggml-large-v3.bin" if installed else "ggml-medium.bin"
                 with (models / name).open("wb") as file:
                     file.truncate(3_095_033_483 if installed else 1_533_763_059)
-                cfg = Config(root, root, root)
+                cfg = Config(
+                    root,
+                    root,
+                    root,
+                    minutes_config_text=(root / "minutes-config.toml").read_text(),
+                )
                 with (
-                    patch("voice_minutes.cli.shutil.which", return_value="binary"),
                     patch(
-                        "voice_minutes.cli.subprocess.run",
+                        "voice_minutes.clients.maintenance.shutil.which",
+                        return_value="binary",
+                    ),
+                    patch(
+                        "voice_minutes.clients.maintenance.subprocess.run",
                         return_value=subprocess.CompletedProcess([], 0, "ChatGPT", ""),
                     ),
                     patch(
-                        "voice_minutes.cli.NotionClient.token",
+                        "voice_minutes.clients.maintenance.NotionClient.token",
                         return_value="test-token",
                     ),
                 ):
@@ -70,7 +78,7 @@ class StatusTests(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch(
-                    "voice_minutes.pipeline.os.chmod",
+                    "voice_minutes.clients.sqlite.os.chmod",
                     side_effect=PermissionError("read-only observer"),
                 ),
                 contextlib.redirect_stdout(output),

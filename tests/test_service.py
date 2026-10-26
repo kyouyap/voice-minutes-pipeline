@@ -27,9 +27,12 @@ class ServiceTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, code, "", "")
 
         with (
-            patch("voice_minutes.cli.subprocess.run", side_effect=launchctl),
-            patch("voice_minutes.cli.time.sleep") as sleep,
-            patch("voice_minutes.cli.Path.is_file", return_value=True),
+            patch(
+                "voice_minutes.clients.maintenance.subprocess.run",
+                side_effect=launchctl,
+            ),
+            patch("voice_minutes.clients.maintenance.time.sleep") as sleep,
+            patch("voice_minutes.clients.maintenance.Path.is_file", return_value=True),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):

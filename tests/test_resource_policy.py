@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voice_minutes.integrations import LocalASR, run_private
-from voice_minutes.pipeline import Config, Pipeline, Retryable
+from voice_minutes.clients.processes import run_private
+from voice_minutes.pipeline import Config, Retryable
 
 from voice_minutes.resource_policy import MemoryPolicy, MemoryStatus, memory_status
 
@@ -92,82 +92,6 @@ class ResourcePolicyTests(unittest.TestCase):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 MemoryPolicy(**settings)
 
-    def test_resource_waits_preserve_retry_budget_and_recover(self) -> None:
-        """Given 資源待ち、When 再実行、Then 予算を消費せず復帰する。"""
-        for code in ("resource_memory_pressure", "resource_memory_status_unavailable"):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                cfg = Config(
-                    root / "inbox", root / "data", root / "logs", max_attempts=2
-                )
-                unavailable = True
-
-                def transcribe(path: Path) -> dict[str, object]:
-                    """合成文字起こしを資源待ちの後に返す。"""
-                    if unavailable:
-                        raise Retryable(code, delay=300)
-                    return {"text": "合成音声", "segments": []}
-
-                pipeline = Pipeline(cfg, transcribe, None, None)
-                self.addCleanup(pipeline.state.close)
-                with pipeline.state.db:
-                    pipeline.state.db.execute(
-                        "INSERT INTO jobs(id,audio,recorded_at,visibility,attempts) "
-                        "VALUES('r','r.wav','2026-10-25','local',1)"
-                    )
-                for now in range(0, 1505, 301):
-                    with patch("voice_minutes.pipeline.time.time", return_value=now):
-                        pipeline.tick(now)
-                    row = pipeline.state.rows()[0]
-                    self.assertEqual(row["blocked"], 0)
-                    self.assertEqual(row["attempts"], 1)
-                    self.assertEqual(row["stage"], "queued")
-                    self.assertGreaterEqual(row["next_attempt"], now + 300)
-                unavailable = False
-                pipeline.tick(row["next_attempt"])
-                self.assertEqual(pipeline.state.rows()[0]["stage"], "local_done")
-
-    def test_resource_wait_starts_when_long_running_asr_stops(self) -> None:
-        """Given ASR中に時間経過、When 資源待ち、Then 中断後300秒待機する。"""
-        for code in ("resource_memory_pressure", "resource_memory_status_unavailable"):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                cfg = Config(
-                    root / "inbox", root / "data", root / "logs", max_attempts=2
-                )
-                calls: list[Path] = []
-                with patch(
-                    "voice_minutes.pipeline.time.time", return_value=1000
-                ) as clock:
-
-                    def transcribe(path: Path) -> dict[str, object]:
-                        """初回ASR中に800秒進み、次の実行では復帰する。"""
-                        calls.append(path)
-                        if len(calls) == 1:
-                            clock.return_value = 1800
-                            raise Retryable(code, delay=300)
-                        return {"text": "合成音声", "segments": []}
-
-                    pipeline = Pipeline(cfg, transcribe, None, None)
-                    self.addCleanup(pipeline.state.close)
-                    with pipeline.state.db:
-                        pipeline.state.db.execute(
-                            "INSERT INTO jobs(id,audio,recorded_at,visibility,attempts) "
-                            "VALUES('r','r.wav','2026-10-25','local',1)"
-                        )
-                    pipeline.tick()
-                    row = pipeline.state.rows()[0]
-                    self.assertEqual(row["next_attempt"], 2100)
-                    self.assertEqual(row["attempts"], 1)
-                    self.assertEqual(row["blocked"], 0)
-                    clock.return_value = 2099
-                    pipeline.tick()
-                    self.assertEqual(len(calls), 1)
-                    clock.return_value = 2100
-                    pipeline.tick()
-                    self.assertEqual(len(calls), 2)
-                    self.assertEqual(pipeline.state.rows()[0]["stage"], "local_done")
-
     def test_low_memory_never_starts_the_speech_process(self) -> None:
         """Given 空きメモリ不足、When 起動、Then 子プロセスを開始しない。"""
         with tempfile.TemporaryDirectory() as temp:
@@ -193,7 +117,9 @@ class ResourcePolicyTests(unittest.TestCase):
             ]
         )
         policy = MemoryPolicy(query=lambda: next(states), check_seconds=0.02)
-        with patch("voice_minutes.integrations.os.killpg", wraps=os.killpg) as kill:
+        with patch(
+            "voice_minutes.clients.processes.os.killpg", wraps=os.killpg
+        ) as kill:
             with self.assertRaises(Retryable) as error:
                 run_private(
                     [sys.executable, "-c", "import time;time.sleep(5)"],
@@ -216,7 +142,9 @@ class ResourcePolicyTests(unittest.TestCase):
             return {"free_percent": 40, "pressure_level": 1}
 
         policy = MemoryPolicy(query=query, check_seconds=0.02)
-        with patch("voice_minutes.integrations.os.killpg", wraps=os.killpg) as kill:
+        with patch(
+            "voice_minutes.clients.processes.os.killpg", wraps=os.killpg
+        ) as kill:
             with self.assertRaises(RuntimeError):
                 run_private(
                     [sys.executable, "-c", "import time;time.sleep(5)"],
@@ -224,24 +152,6 @@ class ResourcePolicyTests(unittest.TestCase):
                     memory_policy=policy,
                 )
             kill.assert_called_once()
-
-    def test_normal_asr_uses_the_resource_policy(self) -> None:
-        """Given 通常ASR、When 空き不足、Then Minutes起動を待つ。"""
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            cfg = Config(root / "inbox", root / "data", root / "logs")
-            (cfg.data / "audio").mkdir(parents=True)
-            (cfg.data / "transcripts").mkdir()
-            policy = MemoryPolicy(
-                query=lambda: {"free_percent": 13, "pressure_level": 1}
-            )
-            with (
-                patch.object(MemoryPolicy, "for_config", return_value=policy),
-                patch.object(LocalASR, "probe", return_value=1),
-            ):
-                with self.assertRaises(Retryable) as error:
-                    LocalASR(cfg)(cfg.data / "audio" / "sample.wav")
-                self.assertEqual(error.exception.code, "resource_memory_pressure")
 
 
 class MinutesProcessBoundaryTests(unittest.TestCase):
@@ -255,7 +165,11 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             marker = Path(temp) / "grandchild-finished"
             grandchild = f"import time; from pathlib import Path; time.sleep(0.5); Path({str(marker)!r}).touch()"
-            command = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," + repr(grandchild) + "]); time.sleep(5)"
+            command = (
+                "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',"
+                + repr(grandchild)
+                + "]); time.sleep(5)"
+            )
             with self.assertRaises(PublicRetryable) as error:
                 minutes_run([sys.executable, "-c", command], timeout=0.15)
             self.assertEqual(error.exception.code, "command_timeout")
@@ -265,17 +179,23 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
     def test_minutes_resource_pressure_is_delayed_without_process_start(self) -> None:
         """Given 開始資源不足、When Minutes起動、Then 300秒待ち、子を起動しない。"""
         from voice_minutes.clients.processes import run_private as minutes_run
+
         policy = MemoryPolicy(query=lambda: {"free_percent": 5, "pressure_level": 4})
         with tempfile.TemporaryDirectory() as temp:
             marker = Path(temp) / "started"
             with self.assertRaises(Retryable) as error:
-                minutes_run([sys.executable, "-c", f"open({str(marker)!r},'w').close()"], timeout=1, memory_policy=policy)
+                minutes_run(
+                    [sys.executable, "-c", f"open({str(marker)!r},'w').close()"],
+                    timeout=1,
+                    memory_policy=policy,
+                )
             self.assertGreaterEqual(error.exception.delay, 300)
             self.assertFalse(marker.exists())
 
     def test_minutes_resource_unknown_stops_running_group(self) -> None:
         """Given 実行中の資源状態不明、When 監視、Then 子孫停止して300秒待つ。"""
         from voice_minutes.clients.processes import run_private as minutes_run
+
         calls = 0
 
         def query() -> MemoryStatus:
@@ -286,15 +206,22 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
                 raise Retryable("resource_memory_status_unavailable", delay=300)
             return {"free_percent": 50, "pressure_level": 1}
 
-        with patch("voice_minutes.clients.processes.os.killpg", wraps=os.killpg) as kill:
+        with patch(
+            "voice_minutes.clients.processes.os.killpg", wraps=os.killpg
+        ) as kill:
             with self.assertRaises(Retryable) as error:
-                minutes_run([sys.executable, "-c", "import time;time.sleep(5)"], timeout=2, memory_policy=MemoryPolicy(query=query, check_seconds=0.02))
+                minutes_run(
+                    [sys.executable, "-c", "import time;time.sleep(5)"],
+                    timeout=2,
+                    memory_policy=MemoryPolicy(query=query, check_seconds=0.02),
+                )
             self.assertGreaterEqual(error.exception.delay, 300)
             kill.assert_called_once()
 
     def test_exited_minutes_parent_does_not_leave_grandchild_running(self) -> None:
         """Given 親だけ終了してpipeを子が保持、When 時間切れ、Then 子孫も停止する。"""
         from voice_minutes.clients.processes import run_private as minutes_run
+
         started = time.monotonic()
         command = "import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(1.5)'])"
         with self.assertRaises(Retryable):
@@ -306,7 +233,10 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
         from voice_minutes.clients.processes import run_private as minutes_run
 
         for exit_code in (0, 7):
-            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as temp:
+            with (
+                self.subTest(exit_code=exit_code),
+                tempfile.TemporaryDirectory() as temp,
+            ):
                 marker = Path(temp) / "grandchild-finished"
                 pid_file = Path(temp) / "parent-pid"
                 grandchild = f"import time;from pathlib import Path;time.sleep(0.4);Path({str(marker)!r}).touch()"
@@ -323,7 +253,12 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
                             minutes_run([sys.executable, "-c", command], timeout=2)
                         self.assertEqual(error.exception.code, "command_exit_7")
                     else:
-                        self.assertEqual(minutes_run([sys.executable, "-c", command], timeout=2).strip(), "synthetic-success")
+                        self.assertEqual(
+                            minutes_run(
+                                [sys.executable, "-c", command], timeout=2
+                            ).strip(),
+                            "synthetic-success",
+                        )
                     time.sleep(0.6)
                     self.assertFalse(marker.exists())
                 finally:

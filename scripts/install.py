@@ -323,13 +323,13 @@ def main():
                 + ". Run --install-deps / install Codex first."
             )
         help_text = subprocess.run(
-            [minutes_path(home), "transcribe", "--help"],
+            [minutes_path(home), "process", "--help"],
             capture_output=True,
             text=True,
             check=True,
         ).stdout
-        if "--json" not in help_text:
-            raise SystemExit("Update Minutes: transcribe --json is required")
+        if "--type" not in help_text:
+            raise SystemExit("Update Minutes: process --type is required")
     else:
         python = ROOT / ".venv/bin/python"
     binaries = {
@@ -354,10 +354,10 @@ def main():
         data,
         logs,
         inbox,
-        inbox / "local-only",
         data / "audio",
         data / "transcripts",
         data / "summaries",
+        data / "minutes_artifacts",
         data / "codex/work",
     ]:
         d.mkdir(parents=True, exist_ok=True, mode=0o700)

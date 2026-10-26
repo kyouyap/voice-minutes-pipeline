@@ -8,6 +8,7 @@ from markdown_it import MarkdownIt
 
 from ..clients.files import read_cached_json, save_json
 from ..clients.minutes import MinutesClient
+from ..clients.processes import cancel_active_child
 from ..models.job import GenerationPending
 from ..models.minutes import ArtifactRef
 from ..models.recording import Recording
@@ -32,6 +33,10 @@ class MinutesProcessing:
         """確定済み設定で操作に必要なClientを準備する。"""
         self.settings = settings
         self.client = MinutesClient(settings)
+
+    def cancel(self) -> None:
+        """所有する生成プロセスを終了する。"""
+        cancel_active_child()
 
     def process(self, recording: Recording) -> ArtifactRef:
         """保存済み成果物を再利用し、未生成なら生成・完成確認・保存する。

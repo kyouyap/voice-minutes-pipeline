@@ -496,6 +496,60 @@ class NotionPublishing:
                 recording.job_id, "blocked", "notion_invalid_publication"
             )
 
+    def saved_artifact(
+        self, recording: Recording, *, resume: bool = False
+    ) -> ArtifactRef | None:
+        """保存済み成果物を選び、複数形式はmanifestで対応を確認する。"""
+        candidates: list[ArtifactRef] = []
+        native = (
+            self.settings.data
+            / "minutes_artifacts"
+            / f"{recording.job_id}.minutes.json"
+        )
+        legacy = self.settings.data / "summaries" / f"{recording.job_id}.json"
+        for path, kind in ((native, "minutes"), (legacy, "legacy_summary")):
+            if path.is_symlink():
+                raise Uncertain("notion_artifact_invalid", 300)
+            if not path.exists():
+                continue
+            value = read_json(path)
+            if kind == "minutes":
+                from .minutes_processing import validate_minutes
+
+                validate_minutes(value)
+            else:
+                validate_summary(value)
+            actual_kind: Literal["minutes", "legacy_summary", "legacy_record"] = (
+                "minutes"
+                if kind == "minutes"
+                else "legacy_record"
+                if value.get("version") == 2
+                else "legacy_summary"
+            )
+            candidates.append(ArtifactRef(recording.job_id, path, actual_kind))
+        if len(candidates) <= 1:
+            return candidates[0] if candidates else None
+        path = manifest_path(self.settings, recording.job_id)
+        if path.is_symlink() or not path.is_file():
+            raise Uncertain("notion_artifact_ambiguous", 300)
+        manifest = read_json(path)
+        recorded_at = recording.recorded_at_text or recording.recorded_at.isoformat()
+        matching = [
+            artifact
+            for artifact in candidates
+            if _fingerprint(
+                {
+                    "record": read_json(artifact.path),
+                    "recorded_at": recorded_at,
+                    "data_source_id": self.settings.data_source_id,
+                }
+            )
+            == manifest.get("fingerprint")
+        ]
+        if len(matching) != 1:
+            raise Uncertain("notion_artifact_ambiguous", 300)
+        return matching[0]
+
     def _failure(
         self,
         job_id: str,

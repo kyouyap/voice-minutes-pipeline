@@ -9,11 +9,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from voice_minutes.integrations import NotionClient
-from voice_minutes.pipeline import Config, Pipeline
-from test_publishing import FakeNotion
-from test_records import fake_generation
-from voice_minutes.records import RecordBuilder
+from voice_minutes.pipeline import Config
+from voice_minutes.services.recording_pipeline import RecordingPipeline
+from voice_minutes.clients.sqlite import State
+from voice_minutes.models.minutes import ArtifactRef
+from voice_minutes.models.publication import PublishResult
 
 
 class BasicPipelineRollbackTests(unittest.TestCase):
@@ -76,35 +76,30 @@ class BasicPipelineRollbackTests(unittest.TestCase):
                     }
                 )
             )
-            transcript = {"text": "合成テスト。", "segments": []}
-            notion = FakeNotion()
-            pipeline = Pipeline(
-                cfg,
-                Mock(return_value=transcript),
-                RecordBuilder(cfg, fake_generation),
-                NotionClient(cfg, "synthetic-token", notion),
+            pipeline = RecordingPipeline(cfg)
+            pipeline.processing = Mock()
+            pipeline.processing.process.return_value = ArtifactRef(
+                digest, root / "native.json", "minutes"
             )
-            self.addCleanup(pipeline.state.close)
-            pipeline.scan(1)
-            pipeline.scan(3)
-            pipeline.tick(4)
-            self.assertEqual(pipeline.state.rows()[0]["stage"], "done")
-            self.assertEqual(len(notion.pages), 1)
-            self.assertIn("合成テスト。", "\n".join(notion.text(notion.pages[0]["id"])))
+            pipeline.publishing = Mock()
+            pipeline.publishing.saved_artifact.return_value = None
+            pipeline.publishing.publish.return_value = PublishResult(
+                "complete", "page", "url"
+            )
+            pipeline.run_once(1)
+            pipeline.run_once(3)
+            state = State(cfg.data / "state.sqlite3")
+            self.addCleanup(state.close)
+            self.assertEqual(state.rows()[0]["stage"], "done")
             self.assertEqual(source.read_bytes(), b"synthetic-audio")
-            self.assertEqual(
-                json.loads((cfg.data / "transcripts" / f"{digest}.json").read_text()),
-                transcript,
-            )
             for table in tables:
                 after = [
-                    tuple(row)
-                    for row in pipeline.state.db.execute(f"SELECT * FROM {table}")
+                    tuple(row) for row in state.db.execute(f"SELECT * FROM {table}")
                 ]
                 self.assertEqual(after, before[table])
             schema_after = [
                 tuple(row)
-                for row in pipeline.state.db.execute(
+                for row in state.db.execute(
                     "SELECT name,sql FROM sqlite_master WHERE name LIKE 'memory_%' ORDER BY name"
                 )
             ]

@@ -9,8 +9,36 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_records import record_fixture
-from voice_minutes.integrations import NotionClient
+from voice_minutes.clients.notion import NotionClient as HTTPClient
+from voice_minutes.components.notion_publishing import (
+    find_page,
+    publish_record,
+    reset_missing_root,
+)
 from voice_minutes.pipeline import Config, Permanent, Retryable, Uncertain
+
+
+class NotionClient(HTTPClient):
+    """旧公開契約だけを試験するadapter。"""
+
+    def find(self, job_id):
+        return find_page(self, job_id)
+
+    def create(self, job_id, recorded_at, summary):
+        from voice_minutes.components.legacy_records import page_payload
+
+        return self.request(
+            "POST",
+            "pages",
+            page_payload(self.cfg.data_source_id, job_id, recorded_at, summary),
+            write=True,
+        )
+
+    def publish(self, job_id, recorded_at, record, *, resume=False):
+        return publish_record(self, job_id, recorded_at, record, resume=resume)
+
+    def reset_missing(self, job_id):
+        return reset_missing_root(self, job_id)
 
 
 class FakeNotion:
@@ -149,7 +177,7 @@ class PublishingTests(unittest.TestCase):
             root / "inbox", root / "data", root / "logs", data_source_id="ds"
         )
         self.fake = FakeNotion()
-        self.sleep = patch("voice_minutes.integrations.time.sleep", return_value=None)
+        self.sleep = patch("voice_minutes.clients.notion.time.sleep", return_value=None)
         self.sleep.start()
         self.client = NotionClient(self.cfg, "test-token", self.fake)
 

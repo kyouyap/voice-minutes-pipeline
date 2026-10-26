@@ -13,7 +13,7 @@ dependencies = ["jsonschema==4.26.0", "markdown-it-py==4.0.0", "tomli-w==1.2.0"]
 dev = ["ruff==0.14.3", "mypy==1.18.2", "pytest==8.4.2", "types-jsonschema==4.25.1.20251009"]
 
 [project.scripts]
-vmp = "voice_minutes.cli:entry"
+vmp = "voice_minutes.commands.cli:entry"
 
 [tool.setuptools.package-data]
 voice_minutes = ["*.schema.json", "templates/minutes/*.md"]
@@ -26,7 +26,7 @@ include = ["voice_minutes*"]
 python_version = "3.11"
 strict = true
 follow_imports = "silent"
-files = ["src/voice_minutes/models", "src/voice_minutes/config", "src/voice_minutes/clients", "src/voice_minutes/components"]
+files = ["src"]
 
 [tool.ruff]
 target-version = "py311"
