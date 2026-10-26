@@ -171,14 +171,14 @@ Task 1 → 2 → 3 → 4 → 5 → 6の順で進める。Task 1・2はMinutesの
 - `RecordingPipeline.run_once(now: float | None = None) -> None`。ServiceがComponentを準備し、状態から次工程と再試行を決める。
 - 管理操作は`services/maintenance.py`から対応Componentへ委譲し、CommandからClient・SQL・APIへ直接依存しない。`status`はDBを読取専用で開き、初期化・権限変更をしない。
 
-- [ ] **1. 既存SQLiteの状態別切替テストを書く。** `done`は何も送信せず、未公開の生成済みv1・v2はMinutesを呼ばず再開すること。`queued`・`transcribed`でも再利用できる成果物がなければ、録音日によらず新方式へ進むこと。stageだけを根拠に保存済み成果物を捨てないこと。旧・新成果物の両方がある場合は既存manifestとの対応を確認し、対応不明なら選び直さず保留すること。
-- [ ] **2. 停止位置と禁止境界のテストを書く。** 公開完了直後・全体完了保存前の停止、`publishing`の成否不明、旧`visibility=local`・`private_intents`・`local_done`、システム全体の送信停止を含める。旧非公開・送信停止ではCodexもNotionも呼ばず、旧表・成果物を変更しないこと。
-- [ ] **3. 依存と資源寿命のテストを書く。** stdlibのASTで合意済みの層間importを検査する。Serviceが参照先を渡すだけでファイルを開かないこと、ComponentがClientを閉じること、全体の状態と公開のcheckpointが別に保存されることも代替部品で確認する。
-- [ ] **4. 追加テストの失敗を確認し、既存取り込み・状態・CLIを責務に沿って移す。** JPRの同期確認、原音コピー、symlink拒否、hash重複、worker lock、heartbeat、429待機を再利用する。現行のjob ID・DB列・stage値を維持し、新方式でも生成完了は`summarized`へ進める。新しいDB状態機械は追加しない。
-- [ ] **5. Serviceを接続する。** 再利用可能なnativeまたは旧成果物があれば公開へ、なければMinutes生成へ進める。`publishing`なのに必要な成果物・manifestが見つからない場合は生成や新規投稿へ戻さず、照合・復旧待ちにする。公開Componentの結果から全体状態と次回予定を保存する。
-- [ ] **6. 旧独自生成を新規経路から撤去する。** `RecordBuilder`、独自Codex生成、旧プロンプト、旧生成専用分割・統合を実行可能な代替経路として残さない。旧生成専用テストは新契約のテストへ置き換え、旧読取・表示・再開の回帰テストは保持する。評価スクリプトは新方式を呼ぶ経路へ接続せず、廃止する旧生成APIへの参照を除く。
-- [ ] **7. CLI・installerを新入口へ対応させる。** `vmp = 'voice_minutes.commands.cli:entry'`、`python -m voice_minutes`と既存管理コマンドを維持する。新規のlocal-only指定を通常経路として案内せず、旧非公開データの保護とは分ける。既存ユーザーの設定・モデル・認証・Notion先を初期値で上書きしない。
-- [ ] **8. 全Pythonテスト、Ruff、src全域のstrict mypy、アーキテクチャテストを実行する。** 旧memory表の不変と未使用も既存rollbackテストで確認する。独立レビューと修正を終えてTask 5をコミットする。
+- [x] **1. 既存SQLiteの状態別切替テストを書く。** `done`は何も送信せず、未公開の生成済みv1・v2はMinutesを呼ばず再開すること。`queued`・`transcribed`でも再利用できる成果物がなければ、録音日によらず新方式へ進むこと。stageだけを根拠に保存済み成果物を捨てないこと。旧・新成果物の両方がある場合は既存manifestとの対応を確認し、対応不明なら選び直さず保留すること。
+- [x] **2. 停止位置と禁止境界のテストを書く。** 公開完了直後・全体完了保存前の停止、`publishing`の成否不明、旧`visibility=local`・`private_intents`・`local_done`、システム全体の送信停止を含める。旧非公開・送信停止ではCodexもNotionも呼ばず、旧表・成果物を変更しないこと。
+- [x] **3. 依存と資源寿命のテストを書く。** stdlibのASTで合意済みの層間importを検査する。Serviceが参照先を渡すだけでファイルを開かないこと、ComponentがClientを閉じること、全体の状態と公開のcheckpointが別に保存されることも代替部品で確認する。
+- [x] **4. 追加テストの失敗を確認し、既存取り込み・状態・CLIを責務に沿って移す。** JPRの同期確認、原音コピー、symlink拒否、hash重複、worker lock、heartbeat、429待機を再利用する。現行のjob ID・DB列・stage値を維持し、新方式でも生成完了は`summarized`へ進める。新しいDB状態機械は追加しない。
+- [x] **5. Serviceを接続する。** 再利用可能なnativeまたは旧成果物があれば公開へ、なければMinutes生成へ進める。`publishing`なのに必要な成果物・manifestが見つからない場合は生成や新規投稿へ戻さず、照合・復旧待ちにする。公開Componentの結果から全体状態と次回予定を保存する。
+- [x] **6. 旧独自生成を新規経路から撤去する。** `RecordBuilder`、独自Codex生成、旧プロンプト、旧生成専用分割・統合を実行可能な代替経路として残さない。旧生成専用テストは新契約のテストへ置き換え、旧読取・表示・再開の回帰テストは保持する。評価スクリプトは新方式を呼ぶ経路へ接続せず、廃止する旧生成APIへの参照を除く。
+- [x] **7. CLI・installerを新入口へ対応させる。** `vmp = 'voice_minutes.commands.cli:entry'`、`python -m voice_minutes`と既存管理コマンドを維持する。新規のlocal-only指定を通常経路として案内せず、旧非公開データの保護とは分ける。既存ユーザーの設定・モデル・認証・Notion先を初期値で上書きしない。
+- [x] **8. 全Pythonテスト、Ruff、src全域のstrict mypy、アーキテクチャテストを実行する。** 旧memory表の不変と未使用も既存rollbackテストで確認する。独立レビューと修正を終えてTask 5をコミットする。
 
 `test_pending_legacy_artifact_resumes_without_minutes_process`は`assert minutes_process_calls == 0`、`test_completed_job_preserves_existing_notion_page`は`assert notion_write_calls == 0`、`test_legacy_local_job_never_enters_cloud_or_notion`は`assert (codex_calls, notion_write_calls) == (0, 0)`を含める。
 
