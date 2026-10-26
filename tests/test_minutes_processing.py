@@ -67,7 +67,7 @@ def test_speaker_warning_does_not_block_publication(tmp_path, monkeypatch):
         "status",
         "warning",
         "complete-warning",
-        "source",
+        "source-type",
         "labels",
         "malformed",
     ],
@@ -94,8 +94,8 @@ def test_successful_process_with_incomplete_summary_is_pending(
                 {"step": "summarize", "reason": "summary_coverage_incomplete"}
             ],
         )
-    if change == "source":
-        value["frontmatter"].pop("source")
+    if change == "source-type":
+        value["frontmatter"]["source"] = []
     if change == "labels":
         value["body"] = value["body"].replace("- SPEAKER_00", "- SPEAKER_99")
     if change == "malformed":
@@ -179,3 +179,14 @@ def test_incomplete_native_metadata_is_pending(tmp_path, monkeypatch, field):
     component, recording, _ = process_component(tmp_path, monkeypatch, value)
     with pytest.raises(GenerationPending):
         component.process(recording)
+
+
+@pytest.mark.parametrize("source", [None, "voice-memos", ""])
+def test_optional_capture_source_is_preserved(tmp_path, monkeypatch, source):
+    """Given 任意のcapture由来 / When processと保存 / Then 元の任意値を変更しない。"""
+    value = native_minutes()
+    if source is not None:
+        value["frontmatter"]["source"] = source
+    component, recording, _ = process_component(tmp_path, monkeypatch, value)
+    artifact = component.process(recording)
+    assert json.loads(artifact.path.read_text()) == value

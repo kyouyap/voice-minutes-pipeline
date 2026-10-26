@@ -10,11 +10,13 @@
 | --- | --- |
 | 実装checkout | `/Users/ogatatakuya/.codex/worktrees/minutes-centered-pipeline/voice-minutes-pipeline`、`feature/minutes-centered-pipeline`。切替時にレビュー済みcommitを固定して記録する |
 | Minutesソース | v0.30.10、commit `8f4aa2fbeea7e7563341c334949d016053403d33` |
-| patch digest | `20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764` |
-| 検証済みarchive | 上記checkoutの`.runtime/minutes-task2-final.tar.gz`。SHA-256 `b2cacc6d0cfc4b431683c68502d81b320812939621cf7c4a2c8e9c4ef0e281d5`。隣の`.build.json`も必要 |
+| patch digest | `564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949` |
+| 検証済みarchive | 上記checkoutの`.runtime/minutes-final-fix.tar.gz`。SHA-256 `891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345`。隣の`.build.json`も必要 |
 | 変更するVMP設定 | `[processing].minutes_bin`のみを上記digest付き導入先へ変更。入力先・data・logs・Notion先・cloud許可・Codexモデル・認証は引き継ぐ |
 | 元native設定 | `data/minutes-config.toml`を保持。workerは読み込んだ値から`data/minutes/config.toml`を生成する |
 | native設定の実効差分 | 出力先=`data/meetings`、認識=`whisper`/日本語、要約=`agent`/設定済みCodex、話者分離=`pyannote-rs`。利用者の認識モデルと保存先は保持。専用CODEX_HOME、実行時間制限、テンプレートを適用 |
+
+最終レビュー修正後の上記archiveを使う。以前の`.runtime/minutes-task2-final.tar.gz`は過去の成果物として保持し、今回上書きしていない。
 
 公式stock binaryは逐語録の契約を持たず、このworkerは起動後の生成時に拒否する。通常installerの`--install-deps`だけでは本版の準備は完了しない。既存サービスを止める前に、下記のbinary・モデル・設定差分を揃える。
 
@@ -25,14 +27,14 @@
 
    ```sh
    uv run --locked python scripts/install.py --minutes-only \
-     --minutes-archive .runtime/minutes-task2-final.tar.gz \
-     --minutes-sha256 b2cacc6d0cfc4b431683c68502d81b320812939621cf7c4a2c8e9c4ef0e281d5
+     --minutes-archive .runtime/minutes-final-fix.tar.gz \
+     --minutes-sha256 891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345
    ```
 
 3. 導入先の`minutes --version`の先頭行が次と一致することを確認する。release URLの後続行は判定に使わない。
 
    ```text
-   minutes 0.30.10-vmp.20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764
+   minutes 0.30.10-vmp.564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949
    ```
 
 4. モデル保存先を確認する。認識モデルは元native設定の`transcription.model`/`model_path`を維持する。話者分離用の`diarization.model_path`は絶対パスで明示し、実効設定が未作成なら元native設定で`model="legacy"`とともに指定する。未指定なら両方の実効保存先は`data/minutes/models`となる。
@@ -44,7 +46,7 @@
      "$VMP_MINUTES" setup --model legacy --diarization
    ```
 
-   `VMP_DATA`は現在のdata絶対パス、`VMP_MINUTES`は次の導入先を事前に指定する。`~/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10-vmp.20f129ff18ff8eee127c1fc574bed234055a493f0dfc72c4dee16dd01801a764/minutes`。設定した話者モデル保存先に`segmentation-3.0.onnx`と`wespeaker_en_voxceleb_CAM++.onnx`があり、workerユーザーが読めることを確認する。`process`は不足ONNXを自動取得しない。ファイル確認は精度評価ではない。
+   `VMP_DATA`は現在のdata絶対パス、`VMP_MINUTES`は次の導入先を事前に指定する。`~/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10-vmp.564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949/minutes`。設定した話者モデル保存先に`segmentation-3.0.onnx`と`wespeaker_en_voxceleb_CAM++.onnx`があり、workerユーザーが読めることを確認する。`process`は不足ONNXを自動取得しない。ファイル確認は精度評価ではない。
 
 新規導入の場合も通常installerは`--no-start`を付けて実行し、上記archive導入と`minutes_bin`設定、モデルと専用ChatGPT認証・Notion設定の確認を済ませてから起動する。通常installerの`setup --model medium --download-only`は選択済みモデル設定を変更しないが、mediumや不足VADのファイルを追加し得る。選択モデルを削除する手順にはしない。
 

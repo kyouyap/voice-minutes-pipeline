@@ -48,7 +48,10 @@ class RecordingPipeline:
                 or job.next_attempt > now
             ):
                 continue
-            if not self.settings.cloud_enabled or self.tracking.is_private(job):
+            if not self.settings.cloud_enabled:
+                continue
+            self.intake.refresh_privacy()
+            if self.tracking.is_private(job):
                 continue
             try:
                 audio = Path(job.audio)

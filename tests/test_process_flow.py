@@ -58,7 +58,7 @@ def test_minutes_process_restart_publishes_once(tmp_path, monkeypatch):
             ("- " if i % 3 == 0 else "  - " if i % 3 == 1 else "    - ") + value
             for i, value in enumerate(utterances)
         )
-        + "\n\n## Transcript\n[SPEAKER_00 00:00] 生の架空発言。\n"
+        + "\n\n> Agent input coverage: complete. 2/2 source chunks; 16001 transcript bytes and 0 user-note bytes. All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript.\n\n## Transcript\n[SPEAKER_00 00:00] 生の架空発言。\n"
     )
     snapshot = tmp_path / "native.json"
     snapshot.write_text(json.dumps(native, ensure_ascii=False))

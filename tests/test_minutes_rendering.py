@@ -283,3 +283,72 @@ def test_raw_transcript_h2_never_restarts_publication(tmp_path, monkeypatch):
         assert hidden not in visible
         assert hidden not in json.dumps(fake.requests, ensure_ascii=False)
     assert artifact.path.read_text() == original
+
+
+@pytest.mark.parametrize(
+    "footer",
+    [
+        "> Agent input coverage: complete. 2/2 source chunks; 16001 transcript bytes and 0 user-note bytes. All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript.",
+        "> Agent input coverage: complete. 2/2 source chunks;\n> 16001 transcript bytes and 0 user-note bytes.\n> All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript.",
+    ],
+)
+@pytest.mark.parametrize("uncertainties", [True, False])
+def test_native_coverage_footer_is_internal_metadata(
+    tmp_path, monkeypatch, footer, uncertainties
+):
+    """Given source省略と標準coverage末尾 / When 公開 / Then 注記だけを内部保持し本文を保存する。"""
+    value = display_minutes()
+    assert "source" not in value["frontmatter"]
+    if not uncertainties:
+        value["body"] = value["body"].replace(
+            "## Uncertainties\n- 金額は聞き取り不明。\n", ""
+        )
+    value["body"] = value["body"].replace("## Transcript", footer + "\n\n## Transcript")
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    before = artifact.path.read_bytes()
+    result = component.publish(recording, artifact)
+    assert result.status == "complete"
+    text = "\n".join(fake.text(result.page_id))
+    assert "佐藤: 元の件は未決です。" in text
+    assert "Agent input coverage" not in text
+    assert artifact.path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "> Agent input coverage: complete.",
+        "> Agent input coverage: complete. 2/2 source chunks; 16001 transcript bytes and 0 user-note bytes. 発言の本文です。",
+        "> 一般の引用です。",
+    ],
+)
+def test_coverage_phrase_does_not_hide_substantive_quotes(tmp_path, monkeypatch, quote):
+    """Given 標準footerでない引用 / When 公開 / Then 発言を黙って削除せず保留する。"""
+    value = display_minutes()
+    value["body"] = value["body"].replace("## Transcript", quote + "\n\n## Transcript")
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    assert component.publish(recording, artifact).status == "waiting"
+    assert not fake.requests
+
+
+def test_coverage_quote_outside_trailing_position_is_not_hidden(tmp_path, monkeypatch):
+    """Given 標準形でも途中の引用 / When 公開 / Then 発言の可能性を残して保留する。"""
+    footer = "> Agent input coverage: complete. 2/2 source chunks; 16001 transcript bytes and 0 user-note bytes. All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript."
+    value = display_minutes()
+    value["body"] = value["body"].replace("## Decisions", footer + "\n\n## Decisions")
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    assert component.publish(recording, artifact).status == "waiting"
+    assert not fake.requests
+
+
+def test_spoken_coverage_phrase_remains_in_transcript(tmp_path, monkeypatch):
+    """Given 発言中のcoverage語句 / When 公開 / Then 技術注記と混同せず発言を残す。"""
+    value = display_minutes()
+    value["body"] = value["body"].replace(
+        "元の件は未決です。", "Agent input coverage: complete. と表示されました。"
+    )
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    assert component.publish(recording, artifact).status == "complete"
+    assert "佐藤: Agent input coverage: complete. と表示されました。" in fake.text(
+        "page-1"
+    )

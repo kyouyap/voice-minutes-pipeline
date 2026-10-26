@@ -1,5 +1,5 @@
 diff --git a/crates/core/src/daily_notes.rs b/crates/core/src/daily_notes.rs
-index 0d60baf..52b0114 100644
+index 0d60bafc..52b0114a 100644
 --- a/crates/core/src/daily_notes.rs
 +++ b/crates/core/src/daily_notes.rs
 @@ -279,6 +279,7 @@ mod tests {
@@ -11,7 +11,7 @@ index 0d60baf..52b0114 100644
              r#type: ContentType::Meeting,
              date: Local.with_ymd_and_hms(2026, 3, 19, 9, 0, 0).unwrap(),
 diff --git a/crates/core/src/diarize.rs b/crates/core/src/diarize.rs
-index 3d4cc87..f0a424b 100644
+index 3d4cc87b..f0a424ba 100644
 --- a/crates/core/src/diarize.rs
 +++ b/crates/core/src/diarize.rs
 @@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ index 3d4cc87..f0a424b 100644
      fn overlapping_speakers_abstain_only_in_the_ambiguous_interval() {
          let input = vec![
 diff --git a/crates/core/src/dictation.rs b/crates/core/src/dictation.rs
-index 9ef7dc5..294e895 100644
+index 9ef7dc51..294e895c 100644
 --- a/crates/core/src/dictation.rs
 +++ b/crates/core/src/dictation.rs
 @@ -1770,6 +1770,7 @@ fn write_dictation_file(text: &str, duration_secs: f64, config: &Config) -> Opti
@@ -50,7 +50,7 @@ index 9ef7dc5..294e895 100644
          r#type: ContentType::Dictation,
          date: now,
 diff --git a/crates/core/src/events.rs b/crates/core/src/events.rs
-index e2665e1..337d0fe 100644
+index e2665e1a..337d0fe4 100644
 --- a/crates/core/src/events.rs
 +++ b/crates/core/src/events.rs
 @@ -2568,6 +2568,9 @@ mod tests {
@@ -84,7 +84,7 @@ index e2665e1..337d0fe 100644
                  decisions: vec![
                      "We decided to ship it".into(),
 diff --git a/crates/core/src/jobs.rs b/crates/core/src/jobs.rs
-index baa5e0b..03cf6cb 100644
+index baa5e0b1..03cf6cb7 100644
 --- a/crates/core/src/jobs.rs
 +++ b/crates/core/src/jobs.rs
 @@ -1832,6 +1832,7 @@ mod tests {
@@ -112,7 +112,7 @@ index baa5e0b..03cf6cb 100644
                  r#type: ContentType::Meeting,
                  date: Local::now(),
 diff --git a/crates/core/src/knowledge_extract.rs b/crates/core/src/knowledge_extract.rs
-index 6daeb7f..ff10198 100644
+index 6daeb7f5..ff101981 100644
 --- a/crates/core/src/knowledge_extract.rs
 +++ b/crates/core/src/knowledge_extract.rs
 @@ -208,6 +208,7 @@ mod tests {
@@ -124,7 +124,7 @@ index 6daeb7f..ff10198 100644
              r#type: ContentType::Meeting,
              date: Local.with_ymd_and_hms(2026, 4, 3, 14, 0, 0).unwrap(),
 diff --git a/crates/core/src/markdown.rs b/crates/core/src/markdown.rs
-index 9581a8f..32c0303 100644
+index 9581a8fb..32c03038 100644
 --- a/crates/core/src/markdown.rs
 +++ b/crates/core/src/markdown.rs
 @@ -1157,6 +1157,8 @@ impl RecordingHealth {
@@ -202,7 +202,7 @@ index 9581a8f..32c0303 100644
              filter_diagnosis: Some("synthetic authorized audio contained no speech".into()),
              ..test_frontmatter()
 diff --git a/crates/core/src/pipeline.rs b/crates/core/src/pipeline.rs
-index f4d2a3e..c45fd97 100644
+index f4d2a3e5..c45fd971 100644
 --- a/crates/core/src/pipeline.rs
 +++ b/crates/core/src/pipeline.rs
 @@ -5051,6 +5051,7 @@ fn write_transcript_artifact_with_authority(
@@ -296,7 +296,7 @@ index f4d2a3e..c45fd97 100644
              r#type: ContentType::Meeting,
              date: Local::now(),
 diff --git a/crates/core/src/resummarize.rs b/crates/core/src/resummarize.rs
-index c80251a..353fae5 100644
+index c80251ab..353fae57 100644
 --- a/crates/core/src/resummarize.rs
 +++ b/crates/core/src/resummarize.rs
 @@ -36,8 +36,10 @@ use crate::template::{Template, TemplateResolver};
@@ -380,7 +380,7 @@ index c80251a..353fae5 100644
      fn identity_key_normalizes_case_terminal_punctuation_whitespace() {
          assert_eq!(
 diff --git a/crates/core/src/sensitive.rs b/crates/core/src/sensitive.rs
-index 4b03a79..1dbb313 100644
+index 4b03a793..1dbb3130 100644
 --- a/crates/core/src/sensitive.rs
 +++ b/crates/core/src/sensitive.rs
 @@ -353,6 +353,7 @@ fn write_artifact(
@@ -392,7 +392,7 @@ index 4b03a79..1dbb313 100644
          r#type: ContentType::Meeting,
          date: session.started_at,
 diff --git a/crates/core/src/snapshots/minutes_core__markdown__tests__json_schema_generates_valid_schema.snap b/crates/core/src/snapshots/minutes_core__markdown__tests__json_schema_generates_valid_schema.snap
-index d82253b..1357764 100644
+index d82253b8..13577640 100644
 --- a/crates/core/src/snapshots/minutes_core__markdown__tests__json_schema_generates_valid_schema.snap
 +++ b/crates/core/src/snapshots/minutes_core__markdown__tests__json_schema_generates_valid_schema.snap
 @@ -1,6 +1,6 @@
@@ -438,7 +438,7 @@ index d82253b..1357764 100644
        "description": "Human debrief state for no-capture meeting artifacts.",
        "oneOf": [
 diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
-index 1f73694..cca2d9e 100644
+index 1f736944..c1990b0f 100644
 --- a/crates/core/src/summarize.rs
 +++ b/crates/core/src/summarize.rs
 @@ -23,8 +23,26 @@ use std::time::Instant;
@@ -897,10 +897,16 @@ index 1f73694..cca2d9e 100644
                  let parsed = parse_summary_response(&response);
                  if parsed.key_points.is_empty()
                      && parsed.decisions.is_empty()
-@@ -2099,6 +2370,23 @@ where
+@@ -2098,7 +2369,28 @@ where
+         }
          let mut summary = parse_summary_response(&outputs.pop().ok_or("no input chunks")?);
          for partial in &extracted {
-             preserve_extracted_items(&mut summary, partial);
+-            preserve_extracted_items(&mut summary, partial);
++            // Meeting-record reduction owns current summary items, including later reversals.
++            // Generic extraction keeps its existing loss-avoidance union.
++            if !meeting_record {
++                preserve_extracted_items(&mut summary, partial);
++            }
 +            if meeting_record {
 +                if summary.category.is_none() {
 +                    summary.category = partial.category;
@@ -921,7 +927,7 @@ index 1f73694..cca2d9e 100644
          }
          Ok(summary)
      })();
-@@ -3773,6 +4061,219 @@ fn parse_speaker_mapping(
+@@ -3773,6 +4065,276 @@ fn parse_speaker_mapping(
  mod tests {
      use super::*;
      #[cfg(unix)]
@@ -982,6 +988,63 @@ index 1f73694..cca2d9e 100644
 +            [part_a, part_b].join("\n\n")
 +        );
 +        assert_eq!(final_summary.category, Some(ConversationCategory::Meeting));
++    }
++
++    /// Given 前半の引受けと後半の取消し、When 統合、Then 現行項目は統合結果に従い発言は両方残す。
++    #[test]
++    fn meeting_record_reduce_keeps_cancellations() {
++        let transcript = "x".repeat(MEETING_RECORD_SOURCE_BYTES + 1);
++        let acceptance = "- SPEAKER_00: 古い報告を送ります。決定を採用し、質問を残し、実施します。";
++        let cancellation =
++            "- SPEAKER_01: 報告と決定と実施を取り消します。質問は解決し、担当も外します。";
++        let mut maps = 0;
++        let mut reductions = 0;
++        let result = summarize_agent_with_runner(&transcript, None, &[], "MEETING_RECORD_V1", "fake", std::time::Duration::from_secs(5), |prompt, _, _| {
++            if prompt.contains("<transcript>") {
++                maps += 1;
++                if maps == 1 {
++                    Ok(format!("SUMMARY:\n引受け\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 架空の引受け\nDECISIONS:\n- 古い決定\nACTION ITEMS:\n- 古い報告を送る\nOPEN QUESTIONS:\n- 古い質問\nCOMMITMENTS:\n- 古い実施表明\nPARTICIPANTS:\n- 旧担当者\nEDITED TRANSCRIPT:\n{acceptance}\nUNCERTAINTIES:\nEND MEETING RECORD"))
++                } else {
++                    Ok(format!("SUMMARY:\n取消しと解決\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 前半の引受けは取消し\nDECISIONS:\nACTION ITEMS:\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\nEDITED TRANSCRIPT:\n{cancellation}\nUNCERTAINTIES:\nEND MEETING RECORD"))
++                }
++            } else {
++                reductions += 1;
++                Ok("SUMMARY:\n引受けは取消し、質問は解決済み\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 現行の引受けはない\nDECISIONS:\nACTION ITEMS:\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\nUNCERTAINTIES:\nEND SUMMARY REDUCTION".into())
++            }
++        }).unwrap().summary;
++        assert_eq!((maps, reductions), (2, 1));
++        assert!(result.action_items.is_empty());
++        assert!(result.decisions.is_empty());
++        assert!(result.open_questions.is_empty());
++        assert!(result.commitments.is_empty());
++        assert!(result.participants.is_empty());
++        assert_eq!(
++            result.edited_transcript,
++            [acceptance, cancellation].join("\n\n")
++        );
++    }
++
++    /// Given 汎用方式の抽出項目、When 統合が省略、Then 既存の全項目保持を維持する。
++    #[test]
++    fn agent_generic_reduce_retains_extracted_collections() {
++        let transcript = "x".repeat(MAX_AGENT_TRANSCRIPT_BYTES + 1);
++        let mut maps = 0;
++        let mut reductions = 0;
++        let result = summarize_agent_with_runner(&transcript, None, &[], "generic system", "fake", std::time::Duration::from_secs(5), |prompt, _, _| {
++            if prompt.contains("<transcript>") {
++                maps += 1;
++                Ok("KEY POINTS:\n- 架空の要点\nDECISIONS:\n- 決定\nACTION ITEMS:\n- 作業\nOPEN QUESTIONS:\n- 質問\nCOMMITMENTS:\n- 実施\nPARTICIPANTS:\n- 参加者".into())
++            } else {
++                reductions += 1;
++                Ok("KEY POINTS:\n- 架空の統合要点".into())
++            }
++        }).unwrap().summary;
++        assert_eq!((maps, reductions), (2, 1));
++        assert_eq!(result.decisions, ["決定"]);
++        assert_eq!(result.action_items, ["作業"]);
++        assert_eq!(result.open_questions, ["質問"]);
++        assert_eq!(result.commitments, ["実施"]);
++        assert_eq!(result.participants, ["参加者"]);
 +    }
 +
 +    /// Given reduceの切断・失敗、When 分割生成、Then map済みでも完成しない。
@@ -1141,7 +1204,7 @@ index 1f73694..cca2d9e 100644
      #[test]
      fn cancelling_owned_chat_process_stops_descendants_before_timeout() {
          let root = tempfile::tempdir().unwrap();
-@@ -4331,6 +4832,9 @@ PARTICIPANTS:
+@@ -4331,6 +4893,9 @@ PARTICIPANTS:
      #[test]
      fn format_summary_produces_markdown() {
          let summary = Summary {

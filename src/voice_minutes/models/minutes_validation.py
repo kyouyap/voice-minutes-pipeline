@@ -36,8 +36,7 @@ def validate_minutes(value: dict[str, object]) -> None:
     if (
         not isinstance(status, str)
         or status not in {"complete", "degraded"}
-        or not isinstance(source, str)
-        or not source.strip()
+        or (source is not None and not isinstance(source, str))
         or not isinstance(warnings, list)
     ):
         raise GenerationPending("minutes_incomplete", delay=300)

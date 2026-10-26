@@ -12,7 +12,7 @@
     "engine-sherpa"
   ],
   "patch_sha256": {
-    "0001-meeting-output.patch": "bbe2a1301ea729caad27c4fa1961bc8e38cfffa70e55664848bc2f5a457af998",
+    "0001-meeting-output.patch": "c2141bfe0e5f738fad2275ff551c1e0fff50f8b01fa3090d4a534fdbbbc011e2",
     "0002-restricted-codex.patch": "82112b67cef4f7b21e09160217e7fe23cd79c091ebfc062dbd71c7d54cee1d23"
   }
 }

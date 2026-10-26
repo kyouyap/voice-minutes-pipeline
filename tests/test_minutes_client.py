@@ -57,7 +57,6 @@ def native_minutes():
             "type": "meeting",
             "date": "2026-10-26T12:00:00+09:00",
             "duration": "1m",
-            "source": "synthetic.wav",
             "status": "complete",
             "category": "打ち合わせ",
             "speaker_map": [],

@@ -158,3 +158,46 @@ def test_private_marker_before_audio_blocks_normal_duplicate(tmp_path):
     pipeline.run_once(102)
     pipeline.processing.process.assert_not_called()
     pipeline.publishing.publish.assert_not_called()
+
+
+def test_late_private_marker_for_second_job_prevents_generation(tmp_path):
+    """Given A公開中にBの旧非公開marker到着 / When Bの順番 / Then 生成も公開も始めない。"""
+    from contextlib import closing
+
+    cfg = Config(
+        tmp_path / "inbox", tmp_path / "data", tmp_path / "logs", cloud_enabled=True
+    )
+    cfg.inbox.mkdir()
+    identity_a, identity_b = "a" * 64, "b" * 64
+    with closing(State(cfg.data / "state.sqlite3")) as state:
+        state.register(identity_a, "a.wav", "2026-10-24T10:00:00Z")
+        state.register(identity_b, "b.wav", "2026-10-24T10:01:00Z")
+    pipeline = RecordingPipeline(cfg)
+    pipeline.processing = Mock()
+    pipeline.processing.process.side_effect = lambda recording: ArtifactRef(
+        recording.job_id, Path("saved"), "minutes"
+    )
+    pipeline.publishing = Mock()
+    pipeline.publishing.saved_artifact.return_value = None
+
+    def publish_a(recording, artifact, *, resume=False):
+        """Aの公開中に、同期後着したBの非公開意図を再現する。"""
+        assert recording.job_id == identity_a
+        private = cfg.inbox / "local-only"
+        private.mkdir()
+        (private / "b.wav.ready.json").write_text(
+            json.dumps({"sha256": identity_b, "recorded_at": "2026-10-24T10:01:00Z"})
+        )
+        return PublishResult("complete", "page-a", "url-a")
+
+    pipeline.publishing.publish.side_effect = publish_a
+    pipeline.run_once(100)
+    assert [
+        call.args[0].job_id for call in pipeline.processing.process.call_args_list
+    ] == [identity_a]
+    assert [
+        call.args[0].job_id for call in pipeline.publishing.publish.call_args_list
+    ] == [identity_a]
+    with closing(State(cfg.data / "state.sqlite3")) as state:
+        assert state.has_private_intent(identity_b)
+        assert state.rows()[1]["stage"] == "queued"

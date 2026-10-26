@@ -92,6 +92,39 @@ def inline_text(token: Token) -> str:
     return result
 
 
+def _is_coverage_footer(tokens: list[Token], index: int) -> bool:
+    """raw Transcript直前の標準coverage注記だけを表示対象から識別する。"""
+    candidate = tokens[index : index + 8]
+    if len(candidate) != 8 or [token.type for token in candidate] != [
+        "blockquote_open",
+        "paragraph_open",
+        "inline",
+        "paragraph_close",
+        "blockquote_close",
+        "heading_open",
+        "inline",
+        "heading_close",
+    ]:
+        return False
+    if (
+        candidate[0].level != 0
+        or candidate[5].level != 0
+        or candidate[5].tag != "h2"
+        or candidate[6].content != "Transcript"
+    ):
+        return False
+    message = " ".join(inline_text(candidate[2]).split())
+    match = re.fullmatch(
+        r"Agent input coverage: complete\. ([0-9]+)/([0-9]+) source chunks; "
+        r"[0-9]+ transcript bytes and [0-9]+ user-note bytes\. "
+        r"All source chunks were processed in [0-9]+ model calls\. "
+        r"Delivery coverage does not guarantee factual completeness; "
+        r"verify important claims against the transcript\.",
+        message,
+    )
+    return match is not None and match[1] == match[2]
+
+
 def render_minutes(
     value: dict[str, Any], recording: Recording, data_source_id: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -133,6 +166,9 @@ def render_minutes(
     while index < len(tokens):
         token = tokens[index]
         kind = token.type
+        if kind == "blockquote_open" and _is_coverage_footer(tokens, index):
+            index += 5
+            continue
         if kind == "heading_open":
             if lists:
                 raise GenerationPending("minutes_unsupported_markdown", delay=300)

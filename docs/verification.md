@@ -1,3 +1,22 @@
+# 2026-10-27 最終統合レビュー後の修正検証
+
+任意のnative `source`を必須とする誤判定、成功時のcoverage footerの公開拒否、旧非公開markerの生成直前の反映漏れ、長文統合後の取消し済みToDo等の復活を修正した。**実録音・実Codex生成・実Notion書込み・モデル取得・稼働切替は未実施**。親側の限定再レビュー待ちである。
+
+- nativeのcapture由来`source`は省略可能とし、存在する文字列はそのままsnapshotへ残す。タイトル・種類・日時・所要時間・完了状態・未知の警告の検査を維持した。
+- `SummaryCoverage.message`の成功文と、末尾のraw Transcript直前という位置に一致する技術注記だけを表示から外す。snapshotは変更しない。一般の引用・途中の同形引用は引き続き保留し、発言内の同じ語句は保持する。
+- 各ジョブの生成前と公開前に旧非公開markerを同期する。A公開中にBのmarkerが到着する二ジョブ試験で、Bの生成・公開が始まらないことを確認した。
+- `MEETING_RECORD_V1`の統合結果が決定・ToDo・未決事項・実施表明・参加者の最終値を所有する。部分生成結果の無条件unionを止め、引受けと取消しの両発言は逐語録へ原順で残す。汎用方式の既存保持動作は維持した。
+
+Pythonはpytest **209 passed**、unittest **77 tests / OK**、Ruff成功、strict mypy **48 files**、architecture/packaging **7 passed**、sdist/wheel成功。native要約テストは **131 passed**、`cargo fmt --all --check`とcore/CLIの`cargo check --locked`が成功した。既知のnative core全体のbaseline失敗10件は再実行しておらず、解消済みとは扱わない。
+
+変更したpatchを固定commitから再適用し、新規作業先で既存build scriptを通してrelease buildを完了した。新archiveは`.runtime/minutes-final-fix.tar.gz`、SHA-256 `891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345`、patch digest `564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949`。隣の`.build.json`を来歴として保持する。旧archiveは上書きしていない。
+
+隔離した一時HOMEへ実installerで導入し、version/process help/get help、ABI 2と必要10シンボル、既存VMP/native設定・選択モデル・専用/通常認証・公式binaryのsentinel不変、LaunchAgent未作成を確認した。新binaryの実`get --json`でsource省略・標準coverage付きの架空Markdownを読み、`NotionPublishing`とFakeNotionで公開完了・保存snapshot不変を確認した。認識・生成の実行や実外部送信ではない。
+
+切替のbinaryパスとarchiveは[切替手順](operations/minutes-cutover.md)を参照する。以下は初回実装時点の検証記録であり、最終レビュー修正後のnative identityと検証件数は本節を正本とする。
+
+---
+
 # 2026-10-27 Minutes中心の処理の実装・合成検証
 
 隔離worktree `feature/minutes-centered-pipeline`で新しい生成・公開経路を実装し、架空データによる検証とPython配布buildを確認した。**実録音・実Codex生成・実Notion書込み・モデルdownload・常駐サービス切替は未実施**。独立した統合レビューは親側で行う。
