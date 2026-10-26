@@ -125,3 +125,16 @@ def test_v1_unexpected_child_is_not_accepted_as_complete(tmp_path, monkeypatch):
     )
     fake.add(fake.children["page-1"][1], [block("paragraph", "予定外の子")])
     assert component.publish(recording, artifact, resume=True).status == "blocked"
+
+
+def test_invalid_legacy_summary_returns_safe_blocked_result(tmp_path, monkeypatch):
+    """Given 必須項目不足の旧v1、When 再開、Then 本文を含まない結果で保留する。"""
+    component, recording, artifact, fake, _ = legacy_publication(
+        tmp_path, monkeypatch, version=1
+    )
+    artifact.path.write_text(json.dumps({"title": "synthetic-private-title"}))
+    result = component.publish(recording, artifact, resume=True)
+    assert result.status == "blocked"
+    assert result.error_code == "legacy_invalid_summary"
+    assert "synthetic-private-title" not in repr(result)
+    assert fake.requests == []

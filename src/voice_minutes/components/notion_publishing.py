@@ -449,9 +449,11 @@ def verify_properties(
                 v["name"] for v in prop[kind]
             )
         elif kind == "date":
+            date = actual.get(kind)
             matches = (
-                actual.get(kind, {}).get("start") == prop[kind]["start"]
-                and actual.get(kind, {}).get("end") is None
+                isinstance(date, dict)
+                and date.get("start") == prop[kind]["start"]
+                and date.get("end") is None
             )
         else:
             matches = actual.get(kind) == prop[kind]

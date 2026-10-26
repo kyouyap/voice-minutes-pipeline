@@ -137,6 +137,9 @@ def render_minutes(
             if lists:
                 raise GenerationPending("minutes_unsupported_markdown", delay=300)
             heading = inline_text(tokens[index + 1])
+            if token.tag == "h2" and heading == "Transcript":
+                # nativeでは最後の正式節。raw本文内の見出しで公開を再開しない。
+                break
             if token.tag == "h2":
                 section = heading
             if section != "Transcript":

@@ -236,3 +236,50 @@ def test_rate_limit_delay_is_returned_to_service(tmp_path, monkeypatch):
     result = component.publish(recording, artifact)
     assert result.status == "waiting"
     assert result.retry_after_seconds == 12
+
+
+def test_deleted_remote_recording_date_returns_blocked_result(tmp_path, monkeypatch):
+    """Given Notion日時がnull、When 再開照合、Then 例外でなく不一致を返す。"""
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch)
+    assert component.publish(recording, artifact).status == "complete"
+    fake.pages[0]["properties"]["録音日時"] = {"date": None}
+    writes_before = sum(
+        method in {"POST", "PATCH"} and not path.endswith("/query")
+        for method, path, _ in fake.requests
+    )
+    result = component.publish(recording, artifact, resume=True)
+    assert result.status == "blocked"
+    assert result.error_code == "notion_properties_mismatch"
+    assert fake.pages[0]["properties"]["録音日時"] == {"date": None}
+    assert (
+        sum(
+            method in {"POST", "PATCH"} and not path.endswith("/query")
+            for method, path, _ in fake.requests
+        )
+        == writes_before
+    )
+
+
+def test_raw_transcript_h2_never_restarts_publication(tmp_path, monkeypatch):
+    """Given raw本文にh2、When 公開、Then raw開始から末尾まで送信しない。"""
+    value = display_minutes()
+    value["body"] += (
+        "\n## Internal Metadata\nconfidence: synthetic-private\n### Hidden Detail\nraw-private-tail\n"
+    )
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    original = artifact.path.read_text()
+    result = component.publish(recording, artifact)
+    assert result.status == "complete"
+    visible = "\n".join(fake.text(result.page_id))
+    assert "佐藤: 元の件は未決です。" in visible
+    assert "金額は聞き取り不明。" in visible
+    for hidden in (
+        "非公開の生の本文",
+        "Internal Metadata",
+        "synthetic-private",
+        "Hidden Detail",
+        "raw-private-tail",
+    ):
+        assert hidden not in visible
+        assert hidden not in json.dumps(fake.requests, ensure_ascii=False)
+    assert artifact.path.read_text() == original

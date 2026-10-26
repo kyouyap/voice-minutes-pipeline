@@ -7,8 +7,8 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from jsonschema import Draft202012Validator
-from ..models.job import Retryable
+from jsonschema import Draft202012Validator, ValidationError
+from ..models.job import Permanent, Retryable
 
 PART_SCHEMA = Path(__file__).resolve().parents[1] / "record-part.schema.json"
 SUMMARY_SCHEMA = Path(__file__).resolve().parents[1] / "record-summary.schema.json"
@@ -410,4 +410,7 @@ def validate_summary(value: dict[str, Any]) -> None:
     if value.get("version") == 2:
         validate_record(value)
     else:
-        schema_validator(SCHEMA).validate(value)
+        try:
+            schema_validator(SCHEMA).validate(value)
+        except ValidationError:
+            raise Permanent("legacy_invalid_summary") from None
