@@ -438,7 +438,7 @@ index d82253b..1357764 100644
        "description": "Human debrief state for no-capture meeting artifacts.",
        "oneOf": [
 diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
-index 1f73694..6b56bfe 100644
+index 1f73694..b19edd1 100644
 --- a/crates/core/src/summarize.rs
 +++ b/crates/core/src/summarize.rs
 @@ -23,8 +23,26 @@ use std::time::Instant;
@@ -512,13 +512,17 @@ index 1f73694..6b56bfe 100644
  pub fn build_title_prompt(language: &str) -> String {
      let lang_instruction = if language == "auto" {
          String::new()
-@@ -688,6 +723,13 @@ fn build_prompt(transcript: &str, chunk_max_tokens: usize) -> Vec<String> {
+@@ -688,6 +723,17 @@ fn build_prompt(transcript: &str, chunk_max_tokens: usize) -> Vec<String> {
  }
  
  fn parse_summary_response(response: &str) -> Summary {
 +    let extended = response
 +        .lines()
 +        .any(|line| line.trim() == "EDITED TRANSCRIPT:");
++    let strict_headers = extended
++        || response
++            .lines()
++            .any(|line| line.trim() == "END SUMMARY REDUCTION");
 +    let mut overview = Vec::new();
 +    let mut edited = Vec::new();
 +    let mut category = None;
@@ -526,7 +530,7 @@ index 1f73694..6b56bfe 100644
      let mut key_points = Vec::new();
      let mut decisions = Vec::new();
      let mut action_items = Vec::new();
-@@ -702,7 +744,22 @@ fn parse_summary_response(response: &str) -> Summary {
+@@ -702,26 +748,73 @@ fn parse_summary_response(response: &str) -> Summary {
          let trimmed = line.trim();
          fallback_lines.push(line);
  
@@ -546,11 +550,39 @@ index 1f73694..6b56bfe 100644
 +        } else if trimmed == "UNCERTAINTIES:" {
 +            current_section = "uncertainties";
 +            continue;
-+        } else if trimmed.starts_with("KEY POINTS:") {
++        } else if trimmed == "KEY POINTS:"
++            || (!strict_headers && trimmed.starts_with("KEY POINTS:"))
++        {
              current_section = "key_points";
              continue;
-         } else if trimmed.starts_with("DECISIONS:") {
-@@ -722,6 +779,27 @@ fn parse_summary_response(response: &str) -> Summary {
+-        } else if trimmed.starts_with("DECISIONS:") {
++        } else if trimmed == "DECISIONS:" || (!strict_headers && trimmed.starts_with("DECISIONS:"))
++        {
+             current_section = "decisions";
+             continue;
+-        } else if trimmed.starts_with("ACTION ITEMS:") {
++        } else if trimmed == "ACTION ITEMS:"
++            || (!strict_headers && trimmed.starts_with("ACTION ITEMS:"))
++        {
+             current_section = "action_items";
+             continue;
+-        } else if trimmed.starts_with("OPEN QUESTIONS:") {
++        } else if trimmed == "OPEN QUESTIONS:"
++            || (!strict_headers && trimmed.starts_with("OPEN QUESTIONS:"))
++        {
+             current_section = "open_questions";
+             continue;
+-        } else if trimmed.starts_with("COMMITMENTS:") {
++        } else if trimmed == "COMMITMENTS:"
++            || (!strict_headers && trimmed.starts_with("COMMITMENTS:"))
++        {
+             current_section = "commitments";
+             continue;
+-        } else if trimmed.starts_with("PARTICIPANTS:") {
++        } else if trimmed == "PARTICIPANTS:"
++            || (!strict_headers && trimmed.starts_with("PARTICIPANTS:"))
++        {
+             current_section = "participants";
              continue;
          }
  
@@ -578,7 +610,7 @@ index 1f73694..6b56bfe 100644
          if let Some(item) = trimmed.strip_prefix("- ") {
              if crate::summary_semantics::is_absence_item(current_section, item) {
                  fallback_lines.pop();
-@@ -729,6 +807,7 @@ fn parse_summary_response(response: &str) -> Summary {
+@@ -729,6 +822,7 @@ fn parse_summary_response(response: &str) -> Summary {
                  continue;
              }
              match current_section {
@@ -586,7 +618,7 @@ index 1f73694..6b56bfe 100644
                  "key_points" => key_points.push(item.to_string()),
                  "decisions" => decisions.push(item.to_string()),
                  "action_items" => action_items.push(item.to_string()),
-@@ -754,7 +833,12 @@ fn parse_summary_response(response: &str) -> Summary {
+@@ -754,7 +848,12 @@ fn parse_summary_response(response: &str) -> Summary {
          .collect();
  
      Summary {
@@ -600,7 +632,7 @@ index 1f73694..6b56bfe 100644
              if removed_absence {
                  fallback_lines.join("\n")
              } else {
-@@ -772,6 +856,96 @@ fn parse_summary_response(response: &str) -> Summary {
+@@ -772,6 +871,142 @@ fn parse_summary_response(response: &str) -> Summary {
      }
  }
  
@@ -653,8 +685,16 @@ index 1f73694..6b56bfe 100644
 +        "COMMITMENTS:",
 +        "PARTICIPANTS:",
 +        "UNCERTAINTIES:",
++        "EDITED TRANSCRIPT:",
++        "END MEETING RECORD",
 +        "END SUMMARY REDUCTION",
 +    ] {
++        if response
++            .lines()
++            .any(|line| line.trim().starts_with(header) && line.trim() != header)
++        {
++            return Err("meeting record has malformed section headers".into());
++        }
 +        if response
 +            .lines()
 +            .filter(|line| line.trim() == header)
@@ -663,6 +703,44 @@ index 1f73694..6b56bfe 100644
 +        {
 +            return Err("meeting record has duplicate summary sections".into());
 +        }
++    }
++    Ok(())
++}
++
++/// 専用reduceでも必須の節と概要を確認し、欠損したまとめを完成扱いにしない。
++fn validate_meeting_record_reduction(response: &str) -> Result<(), Box<dyn std::error::Error>> {
++    validate_unique_summary_sections(response)?;
++    for header in [
++        "SUMMARY:",
++        "CATEGORY:",
++        "KEY POINTS:",
++        "DECISIONS:",
++        "ACTION ITEMS:",
++        "OPEN QUESTIONS:",
++        "COMMITMENTS:",
++        "PARTICIPANTS:",
++        "UNCERTAINTIES:",
++        "END SUMMARY REDUCTION",
++    ] {
++        if response
++            .lines()
++            .filter(|line| line.trim() == header)
++            .count()
++            != 1
++        {
++            return Err(
++                "synthesis has missing required sections; no partial success published".into(),
++            );
++        }
++    }
++    if response.trim_end().lines().last() != Some("END SUMMARY REDUCTION") {
++        return Err("synthesis was truncated; no partial success published".into());
++    }
++    let parsed = parse_summary_response(response);
++    if parsed.text.trim().is_empty() || parsed.category.is_none() {
++        return Err(
++            "synthesis is missing overview or valid category; no partial success published".into(),
++        );
 +    }
 +    Ok(())
 +}
@@ -697,7 +775,7 @@ index 1f73694..6b56bfe 100644
  fn summary_output_chars(summary: &Summary) -> usize {
      summary.text.len()
          + summary
-@@ -1365,10 +1539,12 @@ fn agent_screen_dir(screen_files: &[std::path::PathBuf]) -> Option<std::path::Pa
+@@ -1365,10 +1600,12 @@ fn agent_screen_dir(screen_files: &[std::path::PathBuf]) -> Option<std::path::Pa
  /// At most 32 source chunks and 64 total model calls share one configured
  /// timeout. Inputs outside this envelope fail visibly instead of losing a tail.
  const MAX_AGENT_TRANSCRIPT_BYTES: usize = 100_000;
@@ -711,7 +789,7 @@ index 1f73694..6b56bfe 100644
  
  /// Lossless UTF-8 partition, preferring complete lines. Overlong lines are split
  /// at character boundaries, never dropped. Four bytes accommodates any scalar.
-@@ -1857,8 +2033,17 @@ struct AgentSourceChunk<'a> {
+@@ -1857,8 +2094,17 @@ struct AgentSourceChunk<'a> {
  }
  
  fn plan_agent_source<'a>(transcript: &'a str, notes: Option<&'a str>) -> Vec<AgentSourceChunk<'a>> {
@@ -730,7 +808,7 @@ index 1f73694..6b56bfe 100644
          return vec![AgentSourceChunk {
              transcript,
              notes,
-@@ -1866,7 +2051,7 @@ fn plan_agent_source<'a>(transcript: &'a str, notes: Option<&'a str>) -> Vec<Age
+@@ -1866,7 +2112,7 @@ fn plan_agent_source<'a>(transcript: &'a str, notes: Option<&'a str>) -> Vec<Age
          }];
      }
      let mut start = 0;
@@ -739,7 +817,7 @@ index 1f73694..6b56bfe 100644
          .into_iter()
          .map(|text| {
              let chunk = AgentSourceChunk {
-@@ -1983,7 +2168,12 @@ fn summarize_agent_with_runner<F>(
+@@ -1983,7 +2229,12 @@ fn summarize_agent_with_runner<F>(
  where
      F: FnMut(&str, &[PathBuf], std::time::Duration) -> Result<String, Box<dyn std::error::Error>>,
  {
@@ -753,7 +831,7 @@ index 1f73694..6b56bfe 100644
      let mut coverage = SummaryCoverage {
          complete: false,
          transcript_bytes: transcript.len(),
-@@ -2012,7 +2202,12 @@ where
+@@ -2012,7 +2263,12 @@ where
          if response.trim().is_empty() {
              return Err("agent returned empty output; no partial summary published".into());
          }
@@ -767,7 +845,7 @@ index 1f73694..6b56bfe 100644
              return Err("agent response exceeds reduction budget; no output was truncated".into());
          }
          Ok(response)
-@@ -2036,6 +2231,9 @@ where
+@@ -2036,6 +2292,9 @@ where
                      chunks.len()
                  )
              })?;
@@ -777,7 +855,7 @@ index 1f73694..6b56bfe 100644
              let parsed = parse_summary_response(&response);
              if chunks.len() > 1
                  && parsed.key_points.is_empty()
-@@ -2047,8 +2245,12 @@ where
+@@ -2047,8 +2306,12 @@ where
                  return Err(format!("source chunk {}/{} returned no structured summary; coverage cannot be established", index + 1, chunks.len()).into());
              }
              coverage.completed_chunks += 1;
@@ -791,7 +869,7 @@ index 1f73694..6b56bfe 100644
          }
          while outputs.len() > 1 {
              let mut next = Vec::new();
-@@ -2061,7 +2263,7 @@ where
+@@ -2061,7 +2324,7 @@ where
                          "\n<partial_summary>\n{}\n</partial_summary>\n",
                          outputs[index]
                      );
@@ -800,7 +878,7 @@ index 1f73694..6b56bfe 100644
                          break;
                      }
                      group.push_str(&framed);
-@@ -2074,9 +2276,22 @@ where
+@@ -2074,9 +2337,17 @@ where
                      index = start + 1;
                      continue;
                  }
@@ -814,17 +892,12 @@ index 1f73694..6b56bfe 100644
                  let response =
                      call(&prompt, &[]).map_err(|error| format!("synthesis failed: {error}"))?;
 +                if meeting_record {
-+                    validate_unique_summary_sections(&response)?;
-+                }
-+                if meeting_record
-+                    && response.trim_end().lines().last() != Some("END SUMMARY REDUCTION")
-+                {
-+                    return Err("synthesis was truncated; no partial success published".into());
++                    validate_meeting_record_reduction(&response)?;
 +                }
                  let parsed = parse_summary_response(&response);
                  if parsed.key_points.is_empty()
                      && parsed.decisions.is_empty()
-@@ -2099,6 +2314,23 @@ where
+@@ -2099,6 +2370,23 @@ where
          let mut summary = parse_summary_response(&outputs.pop().ok_or("no input chunks")?);
          for partial in &extracted {
              preserve_extracted_items(&mut summary, partial);
@@ -848,7 +921,7 @@ index 1f73694..6b56bfe 100644
          }
          Ok(summary)
      })();
-@@ -3773,6 +4005,122 @@ fn parse_speaker_mapping(
+@@ -3773,6 +4061,187 @@ fn parse_speaker_mapping(
  mod tests {
      use super::*;
      #[cfg(unix)]
@@ -899,7 +972,7 @@ index 1f73694..6b56bfe 100644
 +                assert!(!prompt.contains(part_a));
 +                assert!(!prompt.contains(part_b));
 +                assert!(!prompt.contains("EDITED TRANSCRIPT:"));
-+                Ok("SUMMARY:\n統合概要\nKEY POINTS:\n- 条件\nEND SUMMARY REDUCTION".into())
++                Ok("SUMMARY:\n統合概要\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 条件\nDECISIONS:\nACTION ITEMS:\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\nUNCERTAINTIES:\nEND SUMMARY REDUCTION".into())
 +            }
 +        }).unwrap().summary;
 +        assert_eq!(maps, 2);
@@ -959,6 +1032,71 @@ index 1f73694..6b56bfe 100644
 +        assert!(result.is_err());
 +    }
 +
++    /// Given 概要等の欠損したreduce、When 分割生成、Then 完成結果を返さない。
++    #[test]
++    fn meeting_record_reduce_requires_overview_and_sections() {
++        let transcript = "x".repeat(MEETING_RECORD_SOURCE_BYTES + 1);
++        let valid = "SUMMARY:\n概要\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 条件\nDECISIONS:\nACTION ITEMS:\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\nUNCERTAINTIES:\nEND SUMMARY REDUCTION";
++        assert!(validate_meeting_record_reduction(valid).is_ok());
++        for malformed in [
++            valid.replace("SUMMARY:\n概要", "SUMMARY:\n"),
++            valid.replace("CATEGORY:\n打ち合わせ", "CATEGORY:\n未分類"),
++        ] {
++            assert!(validate_meeting_record_reduction(&malformed).is_err());
++        }
++        for reduction in [
++            "KEY POINTS:\n- 条件\nEND SUMMARY REDUCTION",
++            "SUMMARY:\n\nKEY POINTS:\n- 条件\nEND SUMMARY REDUCTION",
++            "SUMMARY:\n概要だけ\nKEY POINTS:\n- 条件\nEND SUMMARY REDUCTION",
++        ] {
++            let result = summarize_agent_with_runner(
++                &transcript,
++                None,
++                &[],
++                "MEETING_RECORD_V1",
++                "fake",
++                std::time::Duration::from_secs(5),
++                |prompt, _, _| {
++                    if prompt.contains("<transcript>") {
++                        Ok("SUMMARY:\n概要\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 条件\nEDITED TRANSCRIPT:\n- SPEAKER_00: 架空の条件\nUNCERTAINTIES:\nEND MEETING RECORD".into())
++                    } else {
++                        Ok(reduction.into())
++                    }
++                },
++            );
++            assert!(result.is_err(), "incomplete reduce accepted");
++        }
++    }
++
++    /// Given 逐語録途中の不正な見出し、When 専用生成、Then 後半の発言を失った完成結果を返さない。
++    #[test]
++    fn meeting_record_rejects_prefixed_headers_inside_edited_transcript() {
++        for header in [
++            "KEY POINTS:",
++            "DECISIONS:",
++            "ACTION ITEMS:",
++            "OPEN QUESTIONS:",
++            "COMMITMENTS:",
++            "PARTICIPANTS:",
++            "SUMMARY:",
++            "CATEGORY:",
++            "EDITED TRANSCRIPT:",
++            "UNCERTAINTIES:",
++        ] {
++            let response = format!("SUMMARY:\n概要\nCATEGORY:\n家族\nKEY POINTS:\n- 条件\nEDITED TRANSCRIPT:\n- SPEAKER_00: 前半\n{header} 再掲\n- SPEAKER_01: 後半\nUNCERTAINTIES:\nEND MEETING RECORD");
++            let result = summarize_agent_with_runner(
++                "架空",
++                None,
++                &[],
++                "MEETING_RECORD_V1",
++                "fake",
++                std::time::Duration::from_secs(5),
++                |_, _, _| Ok(response.clone()),
++            );
++            assert!(result.is_err(), "malformed header accepted: {header}");
++        }
++    }
++
 +    /// Given 不完全な応答、When 生成、Then 完成結果を返さない。
 +    #[test]
 +    fn agent_partial_output_is_not_complete() {
@@ -971,7 +1109,7 @@ index 1f73694..6b56bfe 100644
      #[test]
      fn cancelling_owned_chat_process_stops_descendants_before_timeout() {
          let root = tempfile::tempdir().unwrap();
-@@ -4331,6 +4679,9 @@ PARTICIPANTS:
+@@ -4331,6 +4800,9 @@ PARTICIPANTS:
      #[test]
      fn format_summary_produces_markdown() {
          let summary = Summary {
