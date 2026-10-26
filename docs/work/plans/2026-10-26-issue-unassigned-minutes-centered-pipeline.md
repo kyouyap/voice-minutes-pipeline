@@ -144,14 +144,14 @@ Task 1 → 2 → 3 → 4 → 5 → 6の順で進める。Task 1・2はMinutesの
 - 表示変換はnative bodyと`frontmatter.speaker_map`からNotionブロック・ページ属性を作る。元JSONを書き換えて保存し直さない。
 - 旧v1・v2は旧読取・検証・表示を専用互換処理へ置き、旧fingerprint・操作順・manifest versionを維持する。生成機能は含めない。
 
-- [ ] **1. 架空のnative成果物で表示テストを書く。** 3段の発言、同一話題への後戻り、聞き取り不明、匿名話者、名前あり話者を含め、原順・本文・階層が残ること。概要・要点・決定・ToDo・未決・不確実な情報とカテゴリ属性を確認する。
-- [ ] **2. 名前の適用範囲をテストする。** `SPEAKER_0`を`佐藤`へ対応させても、発言内容の別人への言及は変わらないこと。本文・参加者・ToDo担当者に同じ表示名を使い、推定注記・confidence・機械時刻・発言IDを表示しないこと。元speaker_mapは保持すること。
-- [ ] **3. 旧成果物の互換テストを書く。** v1・v2の保存済みJSONを読み、旧表示が変化しないこと。v2の既存manifestは同じfingerprintとoperationsで再開できること。v1の既存ページが見つかった場合も、未完了ジョブでは旧予定内容を読み戻してから完了へ進めること。
-- [ ] **4. 既存の公開失敗テストを新Component経由で動かして失敗を確認する。** `test_saved_append_with_lost_response_is_not_repeated`、`test_unsaved_sent_append_remains_uncertain_without_retry`、`test_changed_content_or_lost_manifest_is_not_adopted`、`test_mismatching_remote_content_is_not_overwritten`を維持する。
-- [ ] **5. 表示変換と公開Componentを実装する。** CommonMarkの見出し・段落・箇条書きの解析には`markdown-it-py`を使う。rawの`## Transcript`は公開対象にせず、整文逐語録節を変換する。未知の構文・深すぎる階層で本文を黙って捨てず、内容を保つ変換ができない場合は公開前に保留する。
-- [ ] **6. 既存公開処理を再利用する。** 1録音1ページ、分割送信、親子ブロックの順序、ページ・全ブロック・属性の読み戻しを維持する。既存のmanifestがある場合は保存済み予定内容を固定し、表示規則の変更で再生成・上書きしない。
-- [ ] **7. 対象テスト、Ruff、型検査を実行する。** 日本語の長文と100件を超える階層ブロックを代替Notionで保存・照合し、API実送信は行わない。
-- [ ] **8. 独立レビュー後にTask 4をコミットする。** 表示変換に推定・再要約処理が紛れていないこと、Clientに公開可否判断が漏れていないことを確認する。
+- [x] **1. 架空のnative成果物で表示テストを書く。** 3段の発言、同一話題への後戻り、聞き取り不明、匿名話者、名前あり話者を含め、原順・本文・階層が残ること。概要・要点・決定・ToDo・未決・不確実な情報とカテゴリ属性を確認する。
+- [x] **2. 名前の適用範囲をテストする。** `SPEAKER_0`を`佐藤`へ対応させても、発言内容の別人への言及は変わらないこと。本文・参加者・ToDo担当者に同じ表示名を使い、推定注記・confidence・機械時刻・発言IDを表示しないこと。元speaker_mapは保持すること。
+- [x] **3. 旧成果物の互換テストを書く。** v1・v2の保存済みJSONを読み、旧表示が変化しないこと。v2の既存manifestは同じfingerprintとoperationsで再開できること。v1の既存ページが見つかった場合も、未完了ジョブでは旧予定内容を読み戻してから完了へ進めること。
+- [x] **4. 既存の公開失敗テストを新Component経由で動かして失敗を確認する。** `test_saved_append_with_lost_response_is_not_repeated`、`test_unsaved_sent_append_remains_uncertain_without_retry`、`test_changed_content_or_lost_manifest_is_not_adopted`、`test_mismatching_remote_content_is_not_overwritten`を維持する。
+- [x] **5. 表示変換と公開Componentを実装する。** CommonMarkの見出し・段落・箇条書きの解析には`markdown-it-py`を使う。rawの`## Transcript`は公開対象にせず、整文逐語録節を変換する。未知の構文・深すぎる階層で本文を黙って捨てず、内容を保つ変換ができない場合は公開前に保留する。
+- [x] **6. 既存公開処理を再利用する。** 1録音1ページ、分割送信、親子ブロックの順序、ページ・全ブロック・属性の読み戻しを維持する。既存のmanifestがある場合は保存済み予定内容を固定し、表示規則の変更で再生成・上書きしない。
+- [x] **7. 対象テスト、Ruff、型検査を実行する。** 日本語の長文と100件を超える階層ブロックを代替Notionで保存・照合し、API実送信は行わない。
+- [x] **8. 独立レビュー後にTask 4をコミットする。** 表示変換に推定・再要約処理が紛れていないこと、Clientに公開可否判断が漏れていないことを確認する。
 
 `test_speaker_map_does_not_replace_names_inside_utterances`は、`SPEAKER_0`の表示名を`佐藤`にしても別人への発言`田中さんへ聞きます`が変化しないことをassertする。`test_legacy_manifest_keeps_original_fingerprint`は`assert actual_manifest['fingerprint'] == original_manifest['fingerprint']`を含める。
 
