@@ -1,0 +1,14 @@
+model = "gpt-6.1-sol"
+
+[plugins."ponytail@account-me"]
+enabled = true
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 4
+default_subagent_model = "gpt-6.1-sol"
+default_subagent_reasoning_effort = "medium"
+
+[features.multi_agent_v2]
+hide_spawn_agent_metadata = false
+tool_namespace = "agents"

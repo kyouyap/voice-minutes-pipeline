@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub Issue作成"
+  short_description: "アイデアを対話で整理し、リポジトリのルールに沿ってIssueを作成"
+  default_prompt: "$creating-github-issues を使って、アイデアの相談からGitHub Issueの作成まで進めてください。"
