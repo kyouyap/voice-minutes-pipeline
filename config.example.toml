@@ -12,6 +12,11 @@ ffmpeg_bin = "ffmpeg"
 ffprobe_bin = "ffprobe"
 codex_model = "gpt-6.1-sol"
 max_attempts = 12
+# 通常ASRは空きメモリ不足・状態取得失敗時に待機し、実行中の圧迫で中断する。
+resource_guard_enabled = true
+resource_start_free_percent = 20.0
+resource_running_free_percent = 15.0
+resource_check_seconds = 5.0
 
 [privacy]
 # ChatGPTの学習オプトアウトを確認後、enable-cloudで一度だけ有効化。

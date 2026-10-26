@@ -11,11 +11,16 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
+from collections.abc import Mapping, Sequence
+from typing import Any, TYPE_CHECKING
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 from .pipeline import Permanent, Retryable, Uncertain, atomic_json
 from .prompts import DETAIL_PROMPT as PROMPT
+
+if TYPE_CHECKING:
+    from .resource_policy import MemoryPolicy
 
 SCHEMA = Path(__file__).with_name("summary.schema.json")
 ACTIVE_CHILD = None
@@ -39,9 +44,35 @@ def validate_summary(value):
     Draft202012Validator(json.loads(SCHEMA.read_text())).validate(value)
 
 
-def run_private(args, *, timeout, env=None, input=None, cwd=None):
-    """Never forward raw child output/errors to logs or the console."""
+def run_private(
+    args: Sequence[str],
+    *,
+    timeout: float,
+    env: Mapping[str, str] | None = None,
+    input: str | None = None,
+    cwd: str | Path | None = None,
+    memory_policy: MemoryPolicy | None = None,
+) -> str:
+    """子プロセスの出力を非公開で取得し、時間とメモリを監視する。
+
+    Args:
+        args: 実行するコマンドと引数。
+        timeout: 実行時間の上限秒数。
+        env: 子プロセスに渡す環境変数。
+        input: 標準入力へ渡すテキスト。
+        cwd: 子プロセスの作業ディレクトリ。
+        memory_policy: 通常ASRのメモリ監視設定。
+
+    Returns:
+        子プロセスの標準出力。
+
+    Raises:
+        Permanent: コマンドを開始できない場合。
+        Retryable: 時間上限、メモリ不足、コマンド失敗を検知した場合。
+    """
     global ACTIVE_CHILD
+    if memory_policy:
+        memory_policy.check(starting=True)
     try:
         process = subprocess.Popen(
             args,
@@ -57,15 +88,35 @@ def run_private(args, *, timeout, env=None, input=None, cwd=None):
         raise Permanent("command_unavailable") from None
     ACTIVE_CHILD = process
     try:
-        try:
-            stdout, _ = process.communicate(input=input, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            cancel_active_child()
-            process.communicate()
-            raise Retryable("command_timeout") from None
+        deadline = time.monotonic() + timeout
+        pending_input = input
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                stdout, _ = process.communicate(
+                    input=pending_input,
+                    timeout=min(remaining, memory_policy.check_seconds)
+                    if memory_policy
+                    else remaining,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                pending_input = None
+                if time.monotonic() >= deadline:
+                    raise Retryable("command_timeout") from None
+                if memory_policy:
+                    memory_policy.check(starting=False)
         if process.returncode:
             raise Retryable("command_exit_" + str(process.returncode))
         return stdout
+    except BaseException:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.communicate()
+        raise
     finally:
         if ACTIVE_CHILD is process:
             ACTIVE_CHILD = None
@@ -105,7 +156,17 @@ class LocalASR:
         except (ValueError, KeyError, TypeError):
             raise Permanent("invalid_audio") from None
 
-    def __call__(self, path):
+    def __call__(self, path: Path) -> dict[str, Any]:
+        """通常ASRをメモリ監視付きで実行し、保存済み分割結果から再開する。
+
+        Args:
+            path: 不変のローカル音声ファイル。
+
+        Returns:
+            文字起こし本文、区間、長さ、言語を含む結果。
+        """
+        from .resource_policy import MemoryPolicy
+
         duration = self.probe(path)
         parts_dir = self.cfg.data / "transcripts" / (path.stem + ".parts")
         parts_dir.mkdir(mode=0o700, exist_ok=True)
@@ -159,6 +220,7 @@ class LocalASR:
                         ],
                         timeout=7200,
                         env=minutes_env(self.cfg),
+                        memory_policy=MemoryPolicy.for_config(self.cfg),
                     )
                     try:
                         part = json.loads(raw)["data"]

@@ -45,15 +45,29 @@ class Config:
     ffprobe_bin: str = "ffprobe"
     codex_model: str = "gpt-6.1-sol"
     max_attempts: int = 12
+    resource_guard_enabled: bool = True
+    resource_start_free_percent: float = 20.0
+    resource_running_free_percent: float = 15.0
+    resource_check_seconds: float = 5.0
     input_mode: str = "marker"
     jpr_since: str = ""
 
     @classmethod
-    def load(cls, path: Path):
+    def load(cls, path: Path) -> Config:
+        """旧memory設定を読み込まず、基本処理の設定を取得する。
+
+        Args:
+            path: TOML設定ファイルのパス。
+
+        Returns:
+            基本パイプラインの設定。
+        """
         d = tomllib.loads(path.read_text())
         p, q, n = d["paths"], d.get("processing", {}), d.get("notion", {})
         return cls(
-            **{k: Path(p[k]).expanduser().resolve() for k in ["inbox", "data", "logs"]},
+            inbox=Path(p["inbox"]).expanduser().resolve(),
+            data=Path(p["data"]).expanduser().resolve(),
+            logs=Path(p["logs"]).expanduser().resolve(),
             **q,
             cloud_enabled=d.get("privacy", {}).get("cloud_enabled", False),
             data_source_id=n.get("data_source_id", ""),
@@ -330,7 +344,12 @@ class Pipeline:
             if os.path.exists(tmp):
                 os.unlink(tmp)
 
-    def tick(self, now=None):
+    def tick(self, now: float | None = None) -> None:
+        """待機中ジョブを進め、資源待ちは通常の再試行予算から除外する。
+
+        Args:
+            now: 再試行時刻の判定に使用する時刻。省略時は現在時刻。
+        """
         from .integrations import validate_summary
 
         now = time.time() if now is None else now
@@ -430,12 +449,26 @@ class Pipeline:
                 )
                 logging.info("published id=%s", job_id[:12])
             except Exception as e:
-                attempts = row["attempts"] + 1
                 code = (
                     e.code
                     if isinstance(e, Retryable)
                     else "internal_" + type(e).__name__
                 )
+                if code in (
+                    "resource_memory_pressure",
+                    "resource_memory_status_unavailable",
+                ):
+                    self.state.update(
+                        job_id,
+                        next_attempt=now + max(getattr(e, "delay", 300), 300),
+                        error_code=code,
+                        blocked=0,
+                    )
+                    logging.warning(
+                        "job_resource_wait id=%s code=%s", job_id[:12], code
+                    )
+                    continue
+                attempts = row["attempts"] + 1
                 delay = max(
                     getattr(e, "delay", 0),
                     min(3600, 30 * 2 ** min(attempts - 1, 7)) + random.uniform(0, 10),
