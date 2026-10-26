@@ -7,7 +7,7 @@ name = "voice-minutes-pipeline"
 version = "0.1.0"
 description = "Local Minutes transcription, subscription Codex summaries, durable Notion delivery"
 requires-python = ">=3.11"
-dependencies = ["jsonschema==4.26.0", "markdown-it-py==4.0.0"]
+dependencies = ["jsonschema==4.26.0", "markdown-it-py==4.0.0", "tomli-w==1.2.0"]
 
 [dependency-groups]
 dev = ["ruff==0.14.3", "mypy==1.18.2", "pytest==8.4.2", "types-jsonschema==4.25.1.20251009"]

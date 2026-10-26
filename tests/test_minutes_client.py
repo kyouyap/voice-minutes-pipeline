@@ -95,7 +95,7 @@ def test_process_uses_stdout_path_and_isolated_environment(tmp_path, monkeypatch
         assert invocation["cwd"] == str(cfg.data / "codex/work")
     import tomllib
 
-    config = tomllib.loads((cfg.data / "minutes-config.toml").read_text())
+    config = tomllib.loads((cfg.data / "minutes/config.toml").read_text())
     assert config["summarization"]["engine"] == "agent"
     assert config["summarization"]["agent_timeout_secs"] == 1800
     assert config["diarization"]["engine"] == "pyannote-rs"
@@ -147,7 +147,7 @@ def test_existing_native_model_selection_is_preserved(tmp_path, monkeypatch):
     )
     cfg.minutes_config_text = config_path.read_text()
     client.process(tmp_path / "audio.wav")
-    config = tomllib.loads(config_path.read_text())
+    config = tomllib.loads((cfg.data / "minutes/config.toml").read_text())
     assert config["transcription"]["model"] == "large-v3-turbo"
     assert config["transcription"]["model_path"] == "/synthetic/models"
     assert config["voice"]["enabled"] is False
@@ -173,7 +173,10 @@ def test_settings_loads_native_config_once_at_entry(tmp_path, monkeypatch):
 
     MinutesClient(settings).process(tmp_path / "audio.wav")
     assert (
-        tomllib.loads(native.read_text())["transcription"]["model"] == "selected-model"
+        tomllib.loads((cfg.data / "minutes/config.toml").read_text())["transcription"][
+            "model"
+        ]
+        == "selected-model"
     )
 
 
@@ -232,3 +235,46 @@ def test_codex_and_native_state_directories_are_private(tmp_path, monkeypatch):
         cfg.data / "minutes",
     ):
         assert directory.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    "native_config",
+    [
+        '[transcription]\n  model = "selected-model"\n  model_path = "/synthetic/models"\n',
+        '  ["transcription"] # quoted table\n  "model" = "selected-model"\n  \'model_path\' = "/synthetic/models"\n',
+        'transcription.model = "selected-model"\ntranscription.model_path = "/synthetic/models"\n',
+        'transcription = {model = "selected-model", model_path = "/synthetic/models"}\n',
+        '[transcription]\nmodel = """selected-model"""\nmodel_path = \'/synthetic/models\'\n',
+    ],
+)
+def test_legal_native_toml_preserves_selected_model(
+    tmp_path, monkeypatch, native_config
+):
+    """Given 合法なTOML表記、When 必須設定更新、Then モデル値と構文を保持する。"""
+    import tomllib
+
+    client, cfg, *_ = prepare_client(tmp_path, monkeypatch)
+    cfg.minutes_config_text = native_config + "\n[voice]\nenabled=false\n"
+    client.process(tmp_path / "audio.wav")
+    result = tomllib.loads((cfg.data / "minutes/config.toml").read_text())
+    assert result["transcription"]["model"] == "selected-model"
+    assert result["transcription"]["model_path"] == "/synthetic/models"
+    assert result["summarization"]["engine"] == "agent"
+    assert result["voice"]["enabled"] is False
+
+
+def test_native_source_configuration_is_not_overwritten(tmp_path, monkeypatch):
+    """Given 利用者のnative設定、When 生成用設定を準備、Then 元ファイルを保持する。"""
+    client, cfg, calls, *_ = prepare_client(tmp_path, monkeypatch)
+    source = cfg.data / "minutes-config.toml"
+    original = (
+        '[transcription]\n  model="selected-model"\n  model_path="/synthetic/models"\n'
+    )
+    source.write_text(original)
+    cfg.minutes_config_text = original
+    client.process(tmp_path / "audio.wav")
+    assert source.read_text() == original
+    for invocation in map(json.loads, calls.read_text().splitlines()):
+        assert invocation["env"]["MINUTES_CONFIG_PATH"] == str(
+            cfg.data / "minutes/config.toml"
+        )

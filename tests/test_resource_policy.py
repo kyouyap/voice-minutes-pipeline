@@ -300,3 +300,35 @@ class MinutesProcessBoundaryTests(unittest.TestCase):
         with self.assertRaises(Retryable):
             minutes_run([sys.executable, "-c", command], timeout=0.1)
         self.assertLess(time.monotonic() - started, 0.8)
+
+    def test_exited_minutes_parent_stops_detached_stdio_grandchild(self) -> None:
+        """Given 子の入出力がDEVNULL、When 親が正常または異常終了、Then 子孫も停止する。"""
+        from voice_minutes.clients.processes import run_private as minutes_run
+
+        for exit_code in (0, 7):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as temp:
+                marker = Path(temp) / "grandchild-finished"
+                pid_file = Path(temp) / "parent-pid"
+                grandchild = f"import time;from pathlib import Path;time.sleep(0.4);Path({str(marker)!r}).touch()"
+                command = (
+                    "import os,subprocess,sys;from pathlib import Path;"
+                    f"Path({str(pid_file)!r}).write_text(str(os.getpid()));"
+                    "subprocess.Popen([sys.executable,'-c'," + repr(grandchild) + "],"
+                    "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
+                    f"print('synthetic-success');sys.exit({exit_code})"
+                )
+                try:
+                    if exit_code:
+                        with self.assertRaises(Retryable) as error:
+                            minutes_run([sys.executable, "-c", command], timeout=2)
+                        self.assertEqual(error.exception.code, "command_exit_7")
+                    else:
+                        self.assertEqual(minutes_run([sys.executable, "-c", command], timeout=2).strip(), "synthetic-success")
+                    time.sleep(0.6)
+                    self.assertFalse(marker.exists())
+                finally:
+                    if pid_file.exists():
+                        try:
+                            os.killpg(int(pid_file.read_text()), 9)
+                        except ProcessLookupError:
+                            pass

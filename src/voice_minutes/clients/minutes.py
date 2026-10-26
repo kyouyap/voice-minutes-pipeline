@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import tomllib
 from importlib.resources import files
 from pathlib import Path
 from typing import cast
+
+import tomli_w
 
 from ..models.job import Permanent, Retryable
 from ..models.settings import ConfigValues
@@ -85,7 +88,9 @@ class MinutesClient:
                 "model_path": str(cfg.data / "minutes/models"),
             },
         )
-        atomic_text(cfg.data / "minutes-config.toml", config)
+        runtime_config = cfg.data / "minutes/config.toml"
+        atomic_text(runtime_config, config)
+        tomllib.loads(runtime_config.read_text())
         env = {
             key: os.environ[key]
             for key in ("HOME", "PATH", "TMPDIR", "LANG", "SSL_CERT_FILE")
@@ -93,7 +98,7 @@ class MinutesClient:
         }
         env.update(
             CODEX_HOME=str(root),
-            MINUTES_CONFIG_PATH=str(cfg.data / "minutes-config.toml"),
+            MINUTES_CONFIG_PATH=str(runtime_config),
             MINUTES_DATA_DIR=str(cfg.data / "minutes"),
             MINUTES_FFMPEG=cfg.ffmpeg_bin,
         )
@@ -193,29 +198,16 @@ def _update_section(
     defaults: dict[str, str | int] | None = None,
 ) -> str:
     """既存のモデル選択と無関係なnative設定を保持して必要なキーを更新する。"""
-    headers = list(re.finditer(r"(?m)^\[([^\]\n]+)\][ \t]*(?:#.*)?$", text))
-    if section:
-        matching = [item for item in headers if item.group(1) == section]
-        if matching:
-            header = matching[0]
-            start = header.end()
-            end = next(
-                (item.start() for item in headers if item.start() > start), len(text)
-            )
-        else:
-            return _update_section(
-                text.rstrip() + f"\n[{section}]\n", section, values, defaults=defaults
-            )
-    else:
-        start, end = 0, headers[0].start() if headers else len(text)
-    body = text[start:end]
-    for key, value in {**(defaults or {}), **values}.items():
-        pattern = rf"(?m)^{re.escape(key)}\s*=.*$"
-        if key not in values and re.search(pattern, body):
-            continue
-        line = f"{key} = {json.dumps(value, ensure_ascii=False)}"
-        if re.search(pattern, body):
-            body = re.sub(pattern, lambda _: line, body)
-        else:
-            body = body.rstrip() + "\n" + line + "\n"
-    return text[:start] + body + text[end:]
+    try:
+        parsed = tomllib.loads(text)
+        target = parsed.setdefault(section, {}) if section else parsed
+        if not isinstance(target, dict):
+            raise ValueError
+        for key, value in (defaults or {}).items():
+            target.setdefault(key, value)
+        target.update(values)
+        serialized = tomli_w.dumps(parsed)
+        tomllib.loads(serialized)
+        return serialized
+    except (TypeError, ValueError):
+        raise Permanent("minutes_invalid_configuration") from None

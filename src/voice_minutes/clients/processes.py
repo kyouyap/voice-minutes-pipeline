@@ -90,13 +90,13 @@ def run_private(
         if process.returncode:
             raise Retryable("command_exit_" + str(process.returncode))
         return stdout
-    except BaseException:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.communicate()
-        raise
     finally:
-        if ACTIVE_CHILD is process:
-            ACTIVE_CHILD = None
+        try:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+        finally:
+            if ACTIVE_CHILD is process:
+                ACTIVE_CHILD = None
