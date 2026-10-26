@@ -69,7 +69,12 @@ def check(cfg: ConfigValues, remote: bool = False) -> dict[str, Any]:
         "inbox_exists": cfg.inbox.is_dir(),
     }
     for name in ["minutes", "codex", "ffmpeg", "ffprobe"]:
-        result[name + "_available"] = bool(shutil.which(getattr(cfg, name + "_bin")))
+        result[name + "_available"] = bool(
+            shutil.which(
+                getattr(cfg, name + "_bin"),
+                path=cfg.parent_environment.get("PATH", os.defpath),
+            )
+        )
     try:
         speech = tomllib.loads(cfg.minutes_config_text)["transcription"]
         name = speech["model"]
@@ -80,9 +85,10 @@ def check(cfg: ConfigValues, remote: bool = False) -> dict[str, Any]:
             "medium": 1_400_000_000,
             "large-v3": 3_000_000_000,
         }[name]
-        folder = Path(
-            speech.get("model_path", cfg.data / "minutes/models")
-        ).expanduser()
+        model_path = str(speech.get("model_path", cfg.data / "minutes/models"))
+        if model_path.startswith("~/"):
+            model_path = cfg.parent_environment["HOME"] + model_path[1:]
+        folder = Path(model_path)
         model = folder / f"ggml-{name}.bin"
         result["speech_model_installed"] = (
             model.is_file() and model.stat().st_size > minimum
@@ -91,11 +97,7 @@ def check(cfg: ConfigValues, remote: bool = False) -> dict[str, Any]:
         result["speech_model_installed"] = False
     result["isolated_codex_auth"] = bool((cfg.data / "codex/auth.json").is_file())
     try:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in {"OPENAI_API_KEY", "OPENAI_BASE_URL"}
-        }
+        env = dict(cfg.parent_environment)
         r = subprocess.run(
             [cfg.codex_bin, "login", "status"],
             env={**env, "CODEX_HOME": str(cfg.data / "codex")},

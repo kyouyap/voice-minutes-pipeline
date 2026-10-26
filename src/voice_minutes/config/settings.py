@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tomllib
+import os
 from pathlib import Path
 
 from ..models.settings import ConfigValues
@@ -36,4 +37,9 @@ class Config(ConfigValues):
             data_source_id=n.get("data_source_id", ""),
             database_id=n.get("database_id", ""),
             minutes_config_text=native_text,
+            parent_environment={
+                key: os.environ[key]
+                for key in ("HOME", "PATH", "TMPDIR", "LANG", "SSL_CERT_FILE")
+                if key in os.environ
+            },
         )

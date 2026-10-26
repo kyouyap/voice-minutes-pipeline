@@ -1,7 +1,7 @@
 """入口で確定した設定値を下位層へ渡す。"""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -30,6 +30,7 @@ class ConfigValues:
     input_mode: str = "marker"
     jpr_since: str = ""
 
+    parent_environment: dict[str, str] = field(default_factory=dict)
     minutes_config_text: str = ""
     minutes_timeout_seconds: float = 10800
     agent_timeout_seconds: int = 1800

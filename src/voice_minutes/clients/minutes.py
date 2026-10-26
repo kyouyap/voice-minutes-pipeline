@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import tomllib
 from importlib.resources import files
@@ -91,11 +90,7 @@ class MinutesClient:
         runtime_config = cfg.data / "minutes/config.toml"
         atomic_text(runtime_config, config)
         tomllib.loads(runtime_config.read_text())
-        env = {
-            key: os.environ[key]
-            for key in ("HOME", "PATH", "TMPDIR", "LANG", "SSL_CERT_FILE")
-            if key in os.environ
-        }
+        env = dict(cfg.parent_environment)
         env.update(
             CODEX_HOME=str(root),
             MINUTES_CONFIG_PATH=str(runtime_config),

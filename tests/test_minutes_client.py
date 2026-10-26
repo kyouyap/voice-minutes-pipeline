@@ -278,3 +278,57 @@ def test_native_source_configuration_is_not_overwritten(tmp_path, monkeypatch):
         assert invocation["env"]["MINUTES_CONFIG_PATH"] == str(
             cfg.data / "minutes/config.toml"
         )
+
+
+def test_environment_is_captured_once_at_entry_for_process_and_healthcheck(
+    tmp_path, monkeypatch
+):
+    """Given 読込後に環境変更 / When Minutesと導入確認 / Then 起動時の安全値だけを使う。"""
+    import subprocess
+    from unittest.mock import patch
+    from voice_minutes.config.settings import Config
+    from voice_minutes.clients.minutes import MinutesClient
+    from voice_minutes.clients.maintenance import check
+
+    _, cfg, calls, *_ = prepare_client(tmp_path, monkeypatch)
+    original_home = str(tmp_path / "captured-home")
+    monkeypatch.setenv("HOME", original_home)
+    monkeypatch.setenv("PATH", "/captured/bin")
+    monkeypatch.setenv("LANG", "ja_JP.UTF-8")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"[paths]\ninbox={json.dumps(str(cfg.inbox))}\ndata={json.dumps(str(cfg.data))}\nlogs={json.dumps(str(cfg.logs))}\n[processing]\nminutes_bin={json.dumps(cfg.minutes_bin)}\nresource_guard_enabled=false\n"
+    )
+    settings = Config.load(config)
+    monkeypatch.setenv("HOME", str(tmp_path / "changed-home"))
+    monkeypatch.setenv("PATH", "/changed/bin")
+    monkeypatch.setenv("LANG", "C")
+    MinutesClient(settings).process(tmp_path / "audio.wav")
+    invocations = [json.loads(line) for line in calls.read_text().splitlines()]
+    for invocation in invocations:
+        assert invocation["env"]["HOME"] == original_home
+        assert invocation["env"]["PATH"] == "/captured/bin"
+        assert invocation["env"]["LANG"] == "ja_JP.UTF-8"
+        assert "OPENAI_API_KEY" not in invocation["env"]
+        assert "UNRELATED_SECRET" not in invocation["env"]
+    with (
+        patch(
+            "voice_minutes.clients.maintenance.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, "ChatGPT", ""),
+        ) as run,
+        patch(
+            "voice_minutes.clients.maintenance.NotionClient.token",
+            return_value="synthetic",
+        ),
+        patch(
+            "voice_minutes.clients.maintenance.shutil.which", return_value="binary"
+        ) as which,
+    ):
+        check(settings)
+    environment = run.call_args.kwargs["env"]
+    assert environment["HOME"] == original_home
+    assert environment["PATH"] == "/captured/bin"
+    assert environment["LANG"] == "ja_JP.UTF-8"
+    assert "OPENAI_API_KEY" not in environment
+    assert "UNRELATED_SECRET" not in environment
+    assert all(call.kwargs["path"] == "/captured/bin" for call in which.call_args_list)
