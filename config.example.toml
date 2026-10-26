@@ -1,0 +1,22 @@
+[paths]
+inbox = "~/Library/Mobile Documents/com~apple~CloudDocs/minutes-inbox"
+data = "~/Library/Application Support/voice-minutes-pipeline"
+logs = "~/Library/Logs/voice-minutes-pipeline"
+
+[processing]
+settle_seconds = 30
+poll_seconds = 15
+minutes_bin = "minutes"
+codex_bin = "codex"
+ffmpeg_bin = "ffmpeg"
+ffprobe_bin = "ffprobe"
+codex_model = "gpt-6.1-sol"
+max_attempts = 12
+
+[privacy]
+# ChatGPTの学習オプトアウトを確認後、enable-cloudで一度だけ有効化。
+cloud_enabled = false
+
+[notion]
+database_id = "52a662cf-0f7b-45ad-ba74-db89c5ce66a4"
+data_source_id = "312c82f7-0baa-4f41-a85e-e596a36d9a90"

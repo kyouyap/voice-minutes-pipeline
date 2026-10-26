@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+VMP_REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$VMP_REPO"
+exec "$VMP_REPO/.venv/bin/python" -m voice_minutes "$@"
