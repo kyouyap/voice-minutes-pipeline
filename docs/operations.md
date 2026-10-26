@@ -2,6 +2,12 @@
 
 以下はリポジトリのディレクトリで実行します。
 
+## 確認・訂正機能の廃止
+
+2026-10-26の合意により、録音から議事録のNotion保存までを基本運用とします。旧Notion確認画面や試験用iPhoneショートカットへ入力しても、その回答・訂正は取り込みません。完成済みの議事録は訂正を理由に作り直しません。
+
+旧`[memory]`設定と`memory_*`表が残っていても、この版は確認・訂正ワーカーを持たず、その処理を再開しません。旧表や未反映の依頼は履歴として保持します。原音・文字起こし・議事録・Notionの既存ページは削除しません。[復帰設計](work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
+
 ## 状態確認
 
 ```sh
@@ -63,6 +69,7 @@
 |---|---|
 | command_unavailable | Minutes/Codex/ffmpegの実行パスをconfig.tomlで確認 |
 | command_exit_* / command_timeout | モデル・認証・ネット・利用枠を確認。原因修正後retry |
+| resource_memory_pressure / resource_memory_status_unavailable | 空きメモリ不足、OSの圧迫、または状態取得失敗のためASRを待機。通常の失敗回数を増やさず300秒以上待ち、自動再試行する。既存設定の保護を無効にして強行しない |
 | minutes_invalid_json | Minutesのバージョンと `transcribe --json --language ja` の契約を確認 |
 | invalid_audio / empty_transcript | 原音が再生可能か、途中保存や無音かを確認 |
 | codex_invalid_schema | 利用モデルとCLIを確認。再試行後も続く場合、原音と出力JSONをローカルで確認 |

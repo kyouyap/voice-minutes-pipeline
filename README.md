@@ -1,11 +1,10 @@
 # iPhone → ローカル文字起こし → Notion 会話ログ
 
-日常操作を「録音開始・停止」にするためのMac用パイプラインです。
-**受信したiPhone音声5件で、ローカル文字起こし→Codex要約→Notion保存まで成功しました。** 各録音のNotionページは1件ずつでした。iCloud未ダウンロード状態での停止を修正し、再起動後の常駐ワーカーが未ダウンロードの5件目を自動取り込み・処理完了したことを確認しました。45件の自動テストはuv環境で通過。ただし、5件目は本人の申告約20秒に対して保存音声が6.269秒のため、画面ロック中の録音継続は未確認です。長時間録音、Mac再起動後の実復旧なども残っています。
+この版の運用は **iPhoneで録音 → iCloud → MacのMinutesで文字起こし → Codexで議事録生成 → Notion保存** です。2026-10-26の合意により、追加した名前・単語の確認、Notionからの訂正、声・用語の学習、訂正後の再生成は廃止します。以前の確認用ショートカットは使いません。[構成と3つの図](docs/work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)・[実施記録](docs/work/README.md)を参照してください。
 
-最初に [初期設定](docs/setup.md)、次に [iPhone設定](docs/iphone.md) を実施してください。
-現在の録音端末はJust Press Recordです。Macの実保存先へ切り替え済み、ready.json不要の取り込みを実装（全50テスト成功）。2026-10-24に約2時間の実録音をローカルASR・Codex要約・Notion保存まで処理し、Notion上も1件と確認しました。最初の短いJPRテスト1件は認証失敗時の再試行待ちが残っています。新規導入・移行時は通常ターミナルの`./scripts/vmp use-jpr`を使用します。
-確認済み／未確認の区別は [検証記録](docs/verification.md) に記載しています。
+日常操作は、iPhoneのJust Press Recordで録音し、完成した議事録をNotionで読むことです。Macの既存常駐処理が同期済み音声を取り込みます。
+
+新規導入は [初期設定](docs/setup.md) と [iPhone設定](docs/iphone.md)、録音元の移行は通常ターミナルの `./scripts/vmp use-jpr` を使います。検証の範囲と実施時点は [検証記録](docs/verification.md) に記載しています。
 
 ## 会話記録の形式
 
@@ -19,21 +18,23 @@
 
 ## 動作
 
-1. iPhoneの「会話を記録」ショートカットを開始し、会話終了時に停止。
-2. 音声とSHA256付き完了マーカーをiCloud Driveへ自動保存。
-3. Macがダウンロード完了をハッシュで検証し、変更されないローカル音声を確保。
-4. Minutesの `transcribe --json --language ja` がWhisper mediumで文字起こし。
+1. iPhoneのJust Press Recordで録音し、会話終了時に停止。
+2. Just Press Recordの音声をiCloudへ同期。
+3. Macが同期とファイルの安定を確認し、ハッシュで重複を除いてローカル音声を確保。
+4. Minutesの `transcribe --json --language ja` が設定済みのWhisperモデルで文字起こし。
 5. 既存ChatGPT認証のCodexが、ツールを使わずJSON Schemaに沿って詳細な会話とまとめを作成。
 6. Notionの「会話ログ」に、録音日・カテゴリ・確認できる参加者と、まとめ・詳細記録を分割保存。全内容の読み返しが済んでから処理完了にする。
 
 Macがスリープ／オフライン中は待機し、起動・復帰後に処理します。ログイン前や電源OFF中には処理できません。iCloud同期は即時性を保証しません。
+
+録音用ショートカットを使う従来の`marker`モードでは、音声とSHA256付き完了マーカーを保存します。これは廃止した確認・訂正用ショートカットとは別の入力方法です。
 
 ## 技術の選択
 
 | 項目 | 採用 | 理由 |
 |---|---|---|
 | 音声認識 | Minutes CLI / Whisper明示指定 / 日本語 | 既存OSSのローカル認識を再利用 |
-| 初期モデル | medium | M4・24GBで精度と負荷の妥当な出発点。実音声比較は未実施 |
+| 音声モデル | minutes-config.tomlで選択 | 現在の運用設定はlarge-v3。通常ASRのメモリ保護を維持 |
 | 管理 | Python 3.13・uv・SQLite WAL・単一ワーカー | `.venv`と`uv.lock`で環境を分離し、サーバーなしで再起動・重複・再試行を管理 |
 | 要約 | Codex CLIのChatGPT認証 | APIキーを使わず既存利用枠を優先。利用上限・再ログインはあり得る |
 | Notion | REST API `2026-03-11` / Data Source | データベースとデータソースを区別 |
@@ -47,7 +48,8 @@ Minutes内蔵要約は無効です。公式watcherと独自ワーカーは併用
 | 場所 | 内容と理由 |
 |---|---|
 | このリポジトリ | `voice_minutes/`、`scripts/`、`tests/`、設定雛形、運用文書。既存の `~/00_Workspace/10_開発/プロジェクト/` を優先 |
-| `~/Library/Mobile Documents/com~apple~CloudDocs/minutes-inbox/` | iPhoneからの受信。音声と `音声名.ready.json` のみ |
+| `~/Library/Mobile Documents/iCloud~com~openplanetsoftware~just-press-record/Documents/` | 現在のJust Press Record入力先。音声を直接取り込む |
+| `~/Library/Mobile Documents/com~apple~CloudDocs/minutes-inbox/` | 従来のmarkerモード用入力先。音声と `音声名.ready.json` |
 | 上記の `local-only/` | クラウド要約・Notion投稿を禁止する録音の受信 |
 | `~/Library/Application Support/voice-minutes-pipeline/audio/` | 内容ハッシュ名の原音。クラウド同期ファイルを変更せず処理 |
 | 同 `transcripts/` | 文字起こしJSON・時刻付きセグメント。長音声の部分チェックポイント |

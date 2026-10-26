@@ -1,5 +1,7 @@
 # iPhoneで確認し、訂正をまとめて反映する Implementation Plan
 
+> **状態: 廃止（2026-10-26）**。利用者の承認により、確認・訂正・学習・訂正後の再生成を運用から外します。本書は過去の設計記録です。現行の戻し先は[基本パイプラインへの復帰](../../work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** iPhoneの標準ショートカットで声・用語・文章の訂正を下書きに貯め、確認終了後だけMinutesへ登録し、各議事録を一度生成して同じNotionページへ反映する。

@@ -1,3 +1,14 @@
+# 2026-10-26 基本パイプラインへの復帰
+
+確認・訂正・学習・訂正後の再生成を実行経路から外し、通常ASRのメモリ保護を残した基本構成を用意した。本番切替の検証結果は切替後に追記する。
+
+- 自動検証：unittest 107件、`python -m pytest` 107件と21 subtests、Ruff、検査環境にtypes-jsonschemaを追加したmypy（26ファイル）が成功。ランタイム依存とuv.lockは変更していない。
+- 旧memory設定が有効で未反映の訂正行がある合成DBでも、基本処理のNotion保存照合だけが完了し、旧表・原音・文字起こしが変化しないことを確認した。
+- ASRのメモリ不足・状態取得失敗では失敗回数を増やさず待ち、復帰後に処理できることを確認した。既存の重複防止・local-only・投稿再開の検証も成功した。
+- 旧Notionの「確認する」「会話の記憶」は廃止済みのタイトル・案内へ変更し、再取得で確認した。既存の内容・子ページ・DBは保持した。
+- 既存のSQLite接続のResourceWarningはbaselineにもあり、今回の検証で解消したとは扱わない。pytestは直接実行すると既存のscripts importで収集失敗するため、`python -m pytest`で実行した。
+- 今回の変更後、新たなiPhone実録音からNotion投稿までの一連の実機確認は未実施。
+
 # 2026-10-24 Whisper large-v3への変更と既存会話の再作成
 
 - 利用者の依頼により、Whisperをmediumからlarge-v3へ変更。Minutes 0.30.10の対応モデルと公式CLIの`setup --download-only`を確認し、3,095,033,483 bytesのモデルを取得した。既存のMinutes設定を退避して、`transcription.model`だけをlarge-v3へ変更。空き容量確保のため旧mediumのダウンロード済みモデルは削除した。音声や旧記録は削除していない。

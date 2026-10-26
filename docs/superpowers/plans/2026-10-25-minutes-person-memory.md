@@ -1,5 +1,7 @@
 # Minutes人物記憶・用語補正 Implementation Plan
 
+> **状態: 廃止（2026-10-26）**。利用者の承認により、確認・訂正・学習・訂正後の再生成を運用から外します。本書は過去の設計記録です。現行の戻し先は[基本パイプラインへの復帰](../../work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 一度確認した人物と用語を次の録音で再利用し、Notionの横断確認待ちへの回答が同じ議事録ページの訂正までつながる状態を作る。
