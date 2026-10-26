@@ -117,7 +117,7 @@ class RecordingPipeline:
             job.blocked = 0
         else:
             job.attempts += 1
-            job.next_attempt = now + max(
+            job.next_attempt = max(now, time.time()) + max(
                 delay, min(3600, 30 * 2 ** min(job.attempts - 1, 7))
             )
             job.blocked = int(

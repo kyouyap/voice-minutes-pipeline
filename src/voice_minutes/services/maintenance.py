@@ -4,6 +4,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 from ..components.maintenance import Maintenance as Operations
+from ..components.job_tracking import JobTracking
+from ..components.notion_publishing import NotionPublishing
 from ..models.settings import ConfigValues
 
 
@@ -13,6 +15,8 @@ class Maintenance:
     def __init__(self, settings: ConfigValues):
         """管理Componentを準備する。"""
         self.operations = Operations(settings)
+        self.tracking = JobTracking(settings)
+        self.publishing = NotionPublishing(settings)
 
     def lock(self) -> AbstractContextManager[Any]:
         """worker排他範囲を提供する。"""
@@ -58,4 +62,11 @@ class Maintenance:
 
     def retry(self, prefix: str, resolve_missing: bool = False) -> None:
         """未完了ジョブの再開予約を委譲する。"""
-        self.operations.retry(prefix, resolve_missing)
+        job = self.tracking.get_unfinished(prefix)
+        if resolve_missing:
+            if job.stage != "publishing":
+                raise ValueError("not_an_uncertain_write")
+            self.publishing.confirm_missing(job.id)
+            job.stage = "summarized"
+        job.attempts, job.next_attempt, job.error_code, job.blocked = 0, 0, None, 0
+        self.tracking.save(job)

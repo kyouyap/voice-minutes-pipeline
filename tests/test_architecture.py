@@ -63,3 +63,49 @@ def test_service_passes_references_without_opening_files_or_connections():
                     "connect",
                     "load",
                 }, (path, name)
+
+
+def component_dependencies(source):
+    """Componentへの相対・絶対import先を抽出する。"""
+    targets = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level == 1:
+                if module:
+                    targets.add(module.split(".")[0])
+                else:
+                    targets.update(alias.name for alias in node.names)
+            elif module.startswith("voice_minutes.components."):
+                targets.add(module.split(".")[2])
+            elif node.level == 2 and module.startswith("components."):
+                targets.add(module.split(".")[1])
+            elif module in {"voice_minutes.components", "components"}:
+                targets.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("voice_minutes.components."):
+                    targets.add(alias.name.split(".")[2])
+    return targets
+
+
+def test_components_only_share_operations_with_same_purpose():
+    """Given Component全体 / When import解析 / Then 別工程の操作へ依存しない。"""
+    root = Path(__file__).resolve().parents[1] / "src/voice_minutes/components"
+    publishing = {"notion_publishing", "notion_rendering", "legacy_records"}
+    for path in root.glob("*.py"):
+        allowed = publishing if path.stem in publishing else {path.stem}
+        assert component_dependencies(path.read_text()) <= allowed, path
+
+
+def test_component_dependency_check_covers_import_spellings():
+    """Given 別工程importの各表記 / When AST抽出 / Then 禁止先を検出する。"""
+    for source in (
+        "from .minutes_processing import validate_minutes",
+        "from . import minutes_processing",
+        "from voice_minutes.components.minutes_processing import validate_minutes",
+        "from ..components.minutes_processing import validate_minutes",
+        "from voice_minutes.components import minutes_processing",
+        "import voice_minutes.components.minutes_processing",
+    ):
+        assert component_dependencies(source) == {"minutes_processing"}

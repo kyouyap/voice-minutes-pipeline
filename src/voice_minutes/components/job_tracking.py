@@ -68,3 +68,14 @@ class JobTracking:
             state.save_meta(
                 {"heartbeat": str(time.time()), "worker_pid": str(os.getpid())}
             )
+
+    def get_unfinished(self, prefix: str) -> Job:
+        """一意な未完了ジョブを取得し、曖昧な指定を拒否する。"""
+        with closing(State(self.path)) as state:
+            matches = [row for row in state.rows() if row["id"].startswith(prefix)]
+        if len(matches) != 1:
+            raise ValueError("id_missing_or_ambiguous")
+        job = Job(**matches[0])
+        if job.stage in {"done", "local_done"}:
+            raise ValueError("job_already_finished")
+        return job

@@ -10,6 +10,7 @@ from typing import Any, cast, Literal
 from ..models.job import Permanent, Retryable, Uncertain
 from ..models.recording import Recording
 from ..models.minutes import ArtifactRef
+from ..models.minutes_validation import validate_minutes
 from ..models.settings import ConfigValues
 from ..models.publication import PublishResult
 from ..clients.files import read_json, save_json
@@ -496,6 +497,12 @@ class NotionPublishing:
                 recording.job_id, "blocked", "notion_invalid_publication"
             )
 
+    def confirm_missing(self, job_id: str) -> None:
+        """明示された不在確認だけで未確定の公開意図を解除する。"""
+        if find_page(self.client, job_id):
+            raise ValueError("page_exists_use_retry_to_reconcile")
+        reset_missing_root(self.client, job_id)
+
     def saved_artifact(
         self, recording: Recording, *, resume: bool = False
     ) -> ArtifactRef | None:
@@ -514,8 +521,6 @@ class NotionPublishing:
                 continue
             value = read_json(path)
             if kind == "minutes":
-                from .minutes_processing import validate_minutes
-
                 validate_minutes(value)
             else:
                 validate_summary(value)

@@ -11,7 +11,7 @@ from markdown_it.token import Token
 from ..models.job import GenerationPending
 from ..models.recording import Recording
 from .legacy_records import block, rich
-from .minutes_processing import validate_minutes
+from ..models.minutes_validation import validate_minutes
 
 HEADINGS = {
     "Summary": "概要",

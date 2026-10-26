@@ -1,13 +1,9 @@
 """管理操作のClientとその寿命を所有する。"""
 
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 from ..clients.maintenance import ManagementClient, WorkerLock
-from ..clients.sqlite import State
-from ..clients.notion import NotionClient
 from ..models.settings import ConfigValues
-from .notion_publishing import find_page, reset_missing_root
 
 
 class Maintenance:
@@ -59,24 +55,3 @@ class Maintenance:
     def backup(self, destination: Path, config_path: Path) -> Path:
         """原音と保存状態を保全する。"""
         return self.client.backup(destination, config_path)
-
-    def retry(self, prefix: str, resolve_missing: bool = False) -> None:
-        """一意な未完了ジョブの再試行または明示照合を予約する。"""
-        with closing(State(self.settings.data / "state.sqlite3")) as state:
-            matches = [row for row in state.rows() if row["id"].startswith(prefix)]
-            if len(matches) != 1:
-                raise ValueError("id_missing_or_ambiguous")
-            row = matches[0]
-            if row["stage"] in {"done", "local_done"}:
-                raise ValueError("job_already_finished")
-            if resolve_missing:
-                if row["stage"] != "publishing":
-                    raise ValueError("not_an_uncertain_write")
-                client = NotionClient(self.settings)
-                if find_page(client, row["id"]):
-                    raise ValueError("page_exists_use_retry_to_reconcile")
-                reset_missing_root(client, row["id"])
-                state.update(row["id"], stage="summarized")
-            state.update(
-                row["id"], attempts=0, next_attempt=0, error_code=None, blocked=0
-            )

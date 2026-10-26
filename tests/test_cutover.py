@@ -249,3 +249,83 @@ def test_stop_after_publication_reconciles_persisted_checkpoint(tmp_path, monkey
     state.close()
     assert (len(fake.pages), len(fake.blocks)) == before
     assert pipeline.processing.process.call_count == 0
+
+
+def test_retry_after_begins_when_long_generation_finishes(tmp_path):
+    """Given 生成中に900秒経過 / When 429待機900秒 / Then 失敗時から待つ。"""
+    p, job = pipeline_fixture(tmp_path)
+    p.publishing.saved_artifact.return_value = None
+    p.processing.process.return_value = ArtifactRef(
+        "sample", Path("saved.json"), "minutes"
+    )
+    p.publishing.publish.return_value = PublishResult(
+        "waiting", error_code="notion_rate_limit", retry_after_seconds=900
+    )
+    with patch(
+        "voice_minutes.services.recording_pipeline.time.time", return_value=1000
+    ):
+        p.run_once(100)
+    assert job.next_attempt >= 1900
+    p.tracking.set_cooldown.assert_called_once_with(job.next_attempt)
+
+
+def test_management_service_connects_missing_confirmation_before_retry(tmp_path):
+    """Given 投稿途中の手動不在確認 / When 再試行予約 / Then 公開工程の確認後だけ更新する。"""
+    from voice_minutes.services.maintenance import Maintenance
+    from voice_minutes.models.job import Job
+
+    service = Maintenance(ConfigValues(tmp_path, tmp_path, tmp_path))
+    service.tracking = Mock()
+    service.publishing = Mock()
+    job = Job(
+        "sample",
+        "sample.wav",
+        "2026-10-24T10:00:00Z",
+        "normal",
+        "publishing",
+        attempts=3,
+        blocked=1,
+    )
+    service.tracking.get_unfinished.return_value = job
+    events = []
+    service.publishing.confirm_missing.side_effect = lambda identity: events.append(
+        ("confirm", identity)
+    )
+    service.tracking.save.side_effect = lambda value: events.append(
+        ("save", value.stage)
+    )
+    service.retry("sam", resolve_missing=True)
+    assert events == [("confirm", "sample"), ("save", "summarized")]
+    assert (job.attempts, job.next_attempt, job.error_code, job.blocked) == (
+        0,
+        0,
+        None,
+        0,
+    )
+
+
+def test_management_failed_confirmation_preserves_job_state(tmp_path):
+    """Given 不在確認拒否 / When 手動再開 / Then 全体状態を変更しない。"""
+    from voice_minutes.services.maintenance import Maintenance
+    from voice_minutes.models.job import Job
+
+    service = Maintenance(ConfigValues(tmp_path, tmp_path, tmp_path))
+    service.tracking = Mock()
+    service.publishing = Mock()
+    job = Job(
+        "sample",
+        "sample.wav",
+        "2026-10-24T10:00:00Z",
+        "normal",
+        "publishing",
+        attempts=3,
+        blocked=1,
+    )
+    service.tracking.get_unfinished.return_value = job
+    service.publishing.confirm_missing.side_effect = ValueError(
+        "page_exists_use_retry_to_reconcile"
+    )
+    with pytest.raises(ValueError):
+        service.retry("sam", resolve_missing=True)
+    service.tracking.save.assert_not_called()
+    assert (job.stage, job.attempts, job.blocked) == ("publishing", 3, 1)
