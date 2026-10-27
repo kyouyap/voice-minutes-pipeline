@@ -22,11 +22,13 @@ class MinutesProcessing:
 
     def __init__(self, settings: ConfigValues):
         """確定済み設定で操作に必要なClientを準備する。"""
+        self.stopped = False
         self.settings = settings
         self.client = MinutesClient(settings)
 
     def cancel(self) -> None:
-        """所有する生成プロセスを終了する。"""
+        """以後のCLI起動を止め、所有する生成プロセスを終了する。"""
+        self.stopped = True
         cancel_active_child()
 
     def process(self, recording: Recording) -> ArtifactRef:
@@ -40,6 +42,7 @@ class MinutesProcessing:
 
         Raises:
             GenerationPending: 必要な本文や処理状態が未完成の場合。
+            Retryable: 停止要求済み、または生成CLIに再試行可能な失敗がある場合。
         """
         path = (
             self.settings.data
@@ -51,15 +54,22 @@ class MinutesProcessing:
             started = time.monotonic()
             logging.info("phase=generation event=start id=%s", recording.job_id[:12])
             outcome, reason = "failed", "internal_error"
-            seconds = self._log_audio(recording)
+            seconds = None
             try:
+                self._check_cancelled()
+                seconds = self._log_audio(recording)
+                self._check_cancelled()
                 meeting = self.client.process(recording.audio_path)
+                self._check_cancelled()
                 value = self.client.get(meeting)
                 validate_minutes(value)
                 save_json(path, value)
                 outcome, reason = "complete", "none"
             except Retryable:
-                reason = "generation_pending"
+                if self.stopped:
+                    outcome, reason = "cancelled", "generation_cancelled"
+                else:
+                    reason = "generation_pending"
                 raise
             finally:
                 elapsed = time.monotonic() - started
@@ -78,6 +88,11 @@ class MinutesProcessing:
                 recording.job_id[:12],
             )
         return ArtifactRef(recording.job_id, path, "minutes")
+
+    def _check_cancelled(self) -> None:
+        """停止要求後に次のCLIを起動しない。"""
+        if self.stopped:
+            raise Retryable("generation_cancelled")
 
     def _log_audio(self, recording: Recording) -> float | None:
         """任意の音声時間とサイズを記録し、取得失敗は生成へ影響させない。"""

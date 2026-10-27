@@ -131,3 +131,49 @@ def test_native_process_output_is_not_in_generation_logs(
     assert caught.value.code == "command_exit_7"
     assert "outcome=failed reason=generation_pending" in caplog.text
     assert "PRIVATE_" not in caplog.text
+
+
+@pytest.mark.parametrize("cancel_at", ["before", "probe", "process"])
+def test_cancellation_does_not_launch_next_generation_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    cancel_at: str,
+) -> None:
+    """Given 停止要求 / When 開始前・probe中・process中 / Then 次のCLIを起動しない。"""
+    from voice_minutes.models.job import Retryable
+
+    caplog.set_level(logging.INFO)
+    component, recording, _ = process_component(tmp_path, monkeypatch)
+    recording.audio_path.write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        "voice_minutes.components.minutes_processing.cancel_active_child", Mock()
+    )
+
+    def probe_after_cancel(*_: object) -> float:
+        """停止したprobeの公開例外を再現する。"""
+        if cancel_at == "probe":
+            component.cancel()
+            raise Retryable("command_exit_-9")
+        return 120.0
+
+    def process_after_cancel(*_: object) -> Path:
+        """process完了の直前に入った停止要求を再現する。"""
+        if cancel_at == "process":
+            component.cancel()
+        return tmp_path / "native.md"
+
+    probe_call = Mock(side_effect=probe_after_cancel)
+    monkeypatch.setattr("voice_minutes.components.minutes_processing.probe", probe_call)
+    component.client.process = Mock(side_effect=process_after_cancel)
+    component.client.get = Mock(side_effect=AssertionError("get_after_cancel"))
+    if cancel_at == "before":
+        component.cancel()
+    with pytest.raises(Retryable) as caught:
+        component.process(recording)
+    assert caught.value.code == "generation_cancelled"
+    assert component.client.process.call_count == int(cancel_at == "process")
+    component.client.get.assert_not_called()
+    assert probe_call.call_count == int(cancel_at != "before")
+    assert "phase=generation event=start" in caplog.text
+    assert "outcome=cancelled reason=generation_cancelled" in caplog.text
