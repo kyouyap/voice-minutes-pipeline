@@ -6,6 +6,7 @@
 
 | 作業 | 状態 | 根拠・現行正本 |
 | --- | --- | --- |
+| 日本語タイトル修正と指定議事録のキャッシュ再生成 | 本番導入・既存ページ更新・worker再開済み | 2026-10-28の利用者による完成稿承認と反映指示。[実行計画](plans/2026-10-28-issue-unassigned-japanese-title-cached-review.md)・[本番反映記録](archives/2026-10-28-japanese-title-and-approved-record-cutover.md)。指定ページの243発言と投稿記録を合わせ、現在残る全3ページの既定タイトルを解消した。全12ジョブは確認時点で11件完了・1件処理中。 |
 | 全文一括方式の本番化 | main統合・push・本番反映・単一worker起動確認済み | 利用者が設計・実装を承認し、検証結果の確認後にmain統合・push・backup・本番切替を承認。[設計](specs/2026-10-27-issue-unassigned-whole-input-production-design.md)・[実行計画](plans/2026-10-27-issue-unassigned-whole-input-production.md)・[本番反映記録](archives/2026-10-27-whole-input-cutover.md)。9件完了・3件保留と既存成果物を保持。実録音による新方式の生成・実Notionの完成表示は未検証。 |
 | 保存済み文字起こしからのプロンプト実験 | 実生成3回完了・run-003の文章を利用者が概ね了承（本番未反映） | 2026-10-27の本会話で利用者がキャッシュ再利用・既存生成経路・別ファイル比較を承認。[実装計画](plans/2026-10-27-issue-unassigned-cached-minutes-preview.md)は準備時の記録。[実験の正本](../operations/minutes-preview.md)と[指示文](../../src/voice_minutes/templates/minutes/meeting-record-experiment.md)を使用し、run-003は全文入力・生成1回で完了した。実Notionでの新しい最終表示は未検証。本番化は上記設計案で確認する。 |
 | 常駐workerのBackground制限による話者分離の期限切れ（#13） | 本番plistのStandardを確認済み | [Issue #13](https://github.com/kyouyap/voice-minutes-pipeline/issues/13)。隔離比較で期限切れを再現し、`Standard`の一時LaunchAgentで成功を確認。[実測・変更範囲](verification.md)と[切替手順](../operations/minutes-cutover.md#設定変更と起動確認)を参照。切替時にも既存plistのStandardとbytes不変を[本番反映記録](archives/2026-10-27-whole-input-cutover.md)で確認。最終検証・レビュー・公開状態は対応PRを正本とする。 |
