@@ -6,6 +6,7 @@
 
 | 作業 | 状態 | 根拠・現行正本 |
 | --- | --- | --- |
+| 常駐workerのBackground制限による話者分離の期限切れ（#13） | PR向け修正（本番未反映） | [Issue #13](https://github.com/kyouyap/voice-minutes-pipeline/issues/13)。隔離比較で期限切れを再現し、`Standard`の一時LaunchAgentで成功を確認。[実測・変更範囲](verification.md)と[切替手順](../operations/minutes-cutover.md#設定変更と起動確認)を参照。最終検証・レビュー・公開状態は対応PRを正本とする。 |
 | 長時間音声の性能調査・工程記録 | main統合・push・本番導入とworker起動を確認済み | 2026-10-27の利用者依頼。[調査・検証結果](archives/2026-10-27-long-audio-performance.md)・[設計](specs/2026-10-27-issue-unassigned-long-audio-observability-design.md)・[計画](plans/2026-10-27-issue-unassigned-long-audio-observability.md)。同音声の隔離計測はASR31分34秒、話者分離1分50秒で終了。[本番反映記録](archives/2026-10-27-observability-cutover.md)で待機3件の保留と既存データの保持を確認。新しい工程記録の正本は[運用手順](../operations/processing-metrics.md)。 |
 | テストの責務別配置と分類規約（#7） | 実装・独立レビュー済み（main統合と人間による設計・計画文書の承認は未確認） | [Issue #7](https://github.com/kyouyap/voice-minutes-pipeline/issues/7)と2026-10-27の利用者によるテスト配置追加依頼。[設計](specs/2026-10-27-issue-7-test-source-mapping-design.md)・[計画](plans/2026-10-27-issue-7-test-source-mapping.md)。現行正本は[テスト規約](../../tests/AGENTS.md)・[検証戦略](../development/testing_strategy.md)。実装は`b7ef7b7`・`329f15a`。taskレビュー2件とbranch全体レビューでCritical / Importantなし。最終検証・公開状態は対応PRを根拠とする。 |
 | Minutes中心の議事録生成への移行計画 | main統合・push済み、新worker起動確認済み | 2026-10-26の会話で内容承認。[実装計画](plans/2026-10-26-issue-unassigned-minutes-centered-pipeline.md)の6タスクを2026-10-27に完了。最終4指摘を`5549d94`、SQLite復元互換性を`9b7c3a0`で修正・独立レビュー済み。mainの全210テスト成功。利用者の依頼でpush・起動し、実行先とheartbeatを確認。[検証記録](verification.md)を根拠とし、実録音の一連処理は未確認。 |

@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import plistlib
 import tarfile
 import tempfile
 import unittest
@@ -14,6 +15,31 @@ from scripts import install
 
 
 class InstallTests(unittest.TestCase):
+    def test_worker_plist_uses_standard_policy_and_preserves_its_execution_boundary(
+        self,
+    ) -> None:
+        """Given 架空HOME / When plist生成 / Then 標準優先度と専用実行先を保持する。"""
+        home = Path("/synthetic/home")
+        python = Path("/synthetic/repository/.venv/bin/python")
+        binaries = {"minutes": "/synthetic/tools/minutes"}
+
+        _, _, definition = install.render(home, python, binaries)
+        plist = plistlib.loads(plistlib.dumps(definition))
+
+        assert plist["ProcessType"] == "Standard"
+        assert plist["Label"] == install.LABEL
+        assert plist["ProgramArguments"] == [
+            str(python),
+            "-m",
+            "voice_minutes",
+            "--config",
+            str(home / "Library/Application Support/voice-minutes-pipeline/config.toml"),
+            "run",
+        ]
+        assert plist["WorkingDirectory"] == str(install.ROOT)
+        assert plist["EnvironmentVariables"]["HOME"] == str(home)
+        assert plist["Umask"] == 0o077
+
     def archive(self, root, *, link=False):
         archive = root / "minutes.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:

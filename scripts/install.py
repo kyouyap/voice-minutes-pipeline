@@ -180,7 +180,19 @@ def quoted(s):
     return json.dumps(str(s), ensure_ascii=False)
 
 
-def render(home, python, binaries):
+def render(
+    home: Path, python: Path, binaries: dict[str, str]
+) -> tuple[str, str, dict[str, object]]:
+    """専用の保存先と標準実行優先度を持つ設定・サービス定義を生成する。
+
+    Args:
+        home: 導入先利用者のHOME。
+        python: workerを実行する仮想環境のPython。
+        binaries: 各外部コマンドの実行パス。
+
+    Returns:
+        VMP設定、Minutes設定、LaunchAgent定義の順。
+    """
     data = home / "Library/Application Support/voice-minutes-pipeline"
     logs = home / "Library/Logs/voice-minutes-pipeline"
     inbox = home / "Library/Mobile Documents/com~apple~CloudDocs/minutes-inbox"
@@ -242,7 +254,8 @@ completion_enabled = false
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 30,
-        "ProcessType": "Background",
+        # 常駐であっても、音声変換・推論へBackgroundの強い制限を掛けない。
+        "ProcessType": "Standard",
         "Umask": 0o077,
         "EnvironmentVariables": {
             "HOME": str(home),
