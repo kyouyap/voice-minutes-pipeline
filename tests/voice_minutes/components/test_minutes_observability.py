@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from test_minutes_processing import process_component
+from tests.voice_minutes.components.test_minutes_processing import process_component
 
 
 @pytest.mark.parametrize(
@@ -84,7 +84,7 @@ def test_generation_rtf_uses_monotonic_elapsed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Given 120秒の音声 / When 30秒で生成 / Then RTFは0.25となる。"""
-    from test_minutes_client import native_minutes
+    from tests.voice_minutes.clients.test_minutes_client import native_minutes
 
     caplog.set_level(logging.INFO)
     component, recording, _ = process_component(tmp_path, monkeypatch)

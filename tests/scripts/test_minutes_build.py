@@ -72,7 +72,7 @@ class MinutesBuildTests(unittest.TestCase):
         import subprocess
         from unittest.mock import patch
         from scripts import install
-        from tests.test_install import InstallTests
+        from tests.scripts.test_install import InstallTests
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -120,7 +120,7 @@ class MinutesBuildTests(unittest.TestCase):
         import subprocess
         from unittest.mock import patch
         from scripts import install
-        from tests.test_install import InstallTests
+        from tests.scripts.test_install import InstallTests
         import tarfile
 
         with tempfile.TemporaryDirectory() as temp:

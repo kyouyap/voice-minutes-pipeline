@@ -6,8 +6,8 @@ from datetime import datetime
 
 import pytest
 
-from test_minutes_client import native_minutes
-from test_publishing import FakeNotion
+from tests.voice_minutes.clients.test_minutes_client import native_minutes
+from tests.voice_minutes.components.test_publishing import FakeNotion
 from voice_minutes.models.minutes import ArtifactRef
 from voice_minutes.models.recording import Recording
 from voice_minutes.models.settings import ConfigValues
