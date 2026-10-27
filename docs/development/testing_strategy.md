@@ -2,7 +2,7 @@
 
 変更した成果物から検査を選び、何を確認できたかと何が未確認かを判断するための正本。検査コマンドの成功だけで、実録音・外部サービス・稼働workerの成功を示したとは扱わない。
 
-依存とPython検査設定は [pyproject.toml](../../pyproject.toml) と [uv.lock](../../uv.lock)、命名・型・説明は [Python共通規約](python_conventions.md) を正本とする。テストの書き方・実I/Oの安全条件は [tests/AGENTS.md](../../tests/AGENTS.md)、補助スクリプトの変更は [scripts/AGENTS.md](../../scripts/AGENTS.md) を読む。層の責務は [実装規約](../../src/AGENTS.md) に従う。
+依存とPython検査設定は [pyproject.toml](../../pyproject.toml) と [uv.lock](../../uv.lock)、命名・型・説明は [Python共通規約](python_conventions.md) を正本とする。テストの分類・配置・選び方・実I/Oの安全条件は [tests/AGENTS.md](../../tests/AGENTS.md)、補助スクリプトの変更は [scripts/AGENTS.md](../../scripts/AGENTS.md) を読む。層の責務は [実装規約](../../src/AGENTS.md) に従う。
 
 ## 変更対象から検証を選ぶ
 
@@ -89,7 +89,7 @@ CIのPython 3.11は、Linuxで実行できるテストと配布物作成の確�
 
 ### 未導入の検査と後続作業
 
-分類markerと共通実行ガード、Unit・Integration・E2Eの分類別Make入口、規約専用の検査器・pre-commit・doctest自動収集は未導入。分類の詳細は [テスト規約の整備（#7）](https://github.com/kyouyap/voice-minutes-pipeline/issues/7) で扱い、自動化に必要な実装とは分ける。日本語Google Style、Given / When / Then、名前や分割の妥当性は、現在はレビューで確認する。
+Unit・Integration・E2Eの分類・実I/O境界・テストの選び方は [tests/AGENTS.md](../../tests/AGENTS.md) に定める。分類markerの付与・自動判定と共通実行ガード、分類別Make入口、規約専用の検査器・pre-commit・doctest自動収集は未導入。既存packaging試験の個別timeoutとthread試験の異常時cleanupの不足は、同書の [未自動化と既存試験の不足](../../tests/AGENTS.md#未自動化と既存試験の不足) に確認箇所・所有Issue #7・解消条件を記録する。規約の文書化と安全対策の実装完了を分け、日本語Google Style、Given / When / Then、名前や分割の妥当性も現在はレビューで確認する。
 
 実機受入手順の独立した整備は [#8](https://github.com/kyouyap/voice-minutes-pipeline/issues/8)、詳細な外部連携・保存形式の正本は [#9](https://github.com/kyouyap/voice-minutes-pipeline/issues/9) で扱う。これらのIssue作成や文書化を、検査の実装・実機受入の完了としない。
 
