@@ -439,3 +439,58 @@ def test_whole_named_native_coverage_footer_stays_private(tmp_path, monkeypatch)
     assert component.publish(recording, artifact).status == "complete"
     assert "Agent input coverage" not in "\n".join(fake.text("page-1"))
     assert artifact.path.read_bytes() == original
+
+
+def test_whole_named_native_decisions_are_bullets_and_todos_are_checkboxes(
+    tmp_path, monkeypatch
+):
+    """Given nativeの決定チェック表記 / When 公開 / Then 決定は箇条書きでTODOだけチェックにする。"""
+    from tests.voice_minutes.components.test_minutes_processing import (
+        whole_named_minutes,
+    )
+
+    value = whole_named_minutes()
+    value["body"] = value["body"].replace("- 延期する。", "- [x] 延期する。")
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    assert component.publish(recording, artifact).status == "complete"
+    decision = next(
+        n
+        for n in fake.blocks.values()
+        if "".join(span["text"]["content"] for span in n[n["type"]]["rich_text"])
+        == "延期する。"
+    )
+    assert decision["type"] == "bulleted_list_item"
+    assert "checked" not in decision["bulleted_list_item"]
+    todos = [n for n in fake.blocks.values() if n["type"] == "to_do"]
+    assert len(todos) == 1
+    assert not todos[0]["to_do"]["checked"]
+
+
+@pytest.mark.parametrize(
+    "task,expected",
+    [
+        ("試験する", "架空担当: 試験する（期限: 未定）"),
+        ("試験する（期限: 11月2日）", "架空担当: 試験する（期限: 11月2日）"),
+        ("試験する（期限: 未定）", "架空担当: 試験する（期限: 未定）"),
+    ],
+)
+def test_whole_named_todo_deadline_is_explicit_without_inventing_date(
+    tmp_path, monkeypatch, task, expected
+):
+    """Given nativeが許容するTODO / When 公開 / Then 期限欠落だけ未定とし明示期限を保持する。"""
+    from tests.voice_minutes.components.test_minutes_processing import (
+        whole_named_minutes,
+    )
+
+    value = whole_named_minutes()
+    value["body"] = value["body"].replace("試験する（期限: 未定）", task)
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    original = artifact.path.read_bytes()
+    assert component.publish(recording, artifact).status == "complete"
+    todos = [n for n in fake.blocks.values() if n["type"] == "to_do"]
+    assert len(todos) == 1
+    assert (
+        "".join(span["text"]["content"] for span in todos[0]["to_do"]["rich_text"])
+        == expected
+    )
+    assert artifact.path.read_bytes() == original

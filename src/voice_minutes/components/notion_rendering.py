@@ -204,8 +204,15 @@ def render_minutes(
                 text = speakers.text(text, identity_position=identity_position)
             if section == "Action Items" and not named:
                 text = speakers.assignee(text)
+            if (
+                named
+                and section == "Action Items"
+                and lists
+                and not re.search(r"期限\s*[:：]\s*[^\s）)]", text)
+            ):
+                text += "（期限: 未定）"
             node_kind = lists[-1] if lists else "paragraph"
-            if checked or (section == "Action Items" and lists):
+            if (checked and not named) or (section == "Action Items" and lists):
                 node_kind = "to_do"
             node = block(
                 node_kind,
