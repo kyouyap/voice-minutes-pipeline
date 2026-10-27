@@ -10,7 +10,7 @@
 
 **Spec:** [承認済み設計](../specs/2026-10-27-issue-unassigned-whole-input-production-design.md)。2026-10-27の会話で利用者が設計と実装・テストへの着手を承認。
 
-## 共通条件
+## 共通条件（実装・合成検証段階）
 
 - 文字起こし256,000 bytes、Notes10,000 bytes、モデルの生返答256,000 bytes。UTF-8で数え、上限ちょうどは許可する。
 - 新方式は外部生成1回。入力・Notes超過時は0回、分割や統合へ戻らず保留する。
@@ -95,7 +95,7 @@ Task 1とTask 2は上記の接続契約を固定し、Rust/patch群とPython/tem
 
 ## 実施記録
 
-状態: **実装・合成検証・独立レビュー済み・本番未反映**。2026-10-27、変更前の`make check`は259件成功、Ruff・mypy（src 48ファイル）・文書521リンク・workflow・shellの検査が成功した。
+状態: **実装・合成検証・独立レビュー後に本番反映済み**。本番操作の承認・実施と確認範囲は[本番反映記録](../archives/2026-10-27-whole-input-cutover.md)を参照。2026-10-27、変更前の`make check`は259件成功、Ruff・mypy（src 48ファイル）・文書521リンク・workflow・shellの検査が成功した。
 
 ### Minutesの配布候補
 
@@ -127,6 +127,6 @@ Task 2のcommitは`2b984d9`・`de4db47`。新形式の名前・Markdown構造、
 
 本番checkoutとremote mainは読み取り確認時に`5fe287d`で一致し、checkoutはcleanだった。LaunchAgentとheartbeatはPID72780で一致し、導入済みMinutesは観測性版`b453e8f4...`のまま。SQLiteは9件完了・3件保留、整合性検査は正常。backup対象と復元確認用コピーのファイルサイズ見積りは計0.55 GiB、空きは3.42 GiBだった。これは実backup・復元確認の代わりではない。
 
-次は、利用者が本結果を確認した後にmain統合・pushと本番切替を扱う。切替中は稼働workerが参照するcheckoutを更新せず、停止・保全後に本番のcodeとbinaryを更新する。3件の保留を維持し、既存録音・ページを再生成しない。実Notionの完成表示と切替後のworkerは未検証である。
+本結果の提示後、利用者がmain統合・push・backup・本番切替を承認し、[本番反映記録](../archives/2026-10-27-whole-input-cutover.md)のとおり実施した。以下は切替時に維持した境界である。切替中は稼働workerが参照するcheckoutを更新せず、停止・保全後に本番のcodeとbinaryを更新する。3件の保留を維持し、既存録音・ページを再生成しない。切替後のworker起動は確認済み。実録音による新方式の生成と実Notionの完成表示は未検証である。
 
 実装では、既存worktreeを再利用し、指定役割で順次実装・レビューした。設計の承認を実装・テストの承認として扱い、内部のタスク分割に再承認を求めなかった。いずれも本番操作の許可へ拡張していない。

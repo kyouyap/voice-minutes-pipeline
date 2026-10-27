@@ -56,6 +56,6 @@ uv run --locked python scripts/preview_minutes.py run "$VMP_EXPERIMENT_ROOT/run-
 
 `preview.md` はnativeの生成結果であり、Notion向けの最終レイアウトを適用した完成ページではない。内部のSummary等の見出しも含み得る。この段階で、承認済みの日本語テンプレートへの表示変換や、本番への反映まで完了したとは扱わない。
 
-新方式は[アーキテクチャの上限](../project/architecture.md#長い録音の扱い)内の入力を一括で生成し、超過時は分割せず保留する。run-001は旧分割方式、run-002/003は私有の試作binaryによる一括方式の記録であり、再実行せず比較用に保持する。利用者はrun-003の文章を概ね了承した。本番接続の検証と本番切替は別に確認する。
+新方式は[アーキテクチャの上限](../project/architecture.md#長い録音の扱い)内の入力を一括で生成し、超過時は分割せず保留する。run-001は旧分割方式、run-002/003は私有の試作binaryによる一括方式の記録であり、再実行せず比較用に保持する。利用者はrun-003の文章を概ね了承した。本番接続の合成検証と[本番切替](../work/archives/2026-10-27-whole-input-cutover.md)は完了した。実録音による新方式の生成・実Notionの完成表示は別の確認として残る。
 
 この入口の合成テストは、隔離・呼出し・保存・本文非漏洩を確認する。実会話の品質を証明するものではない。対象と来歴は[実装計画](../work/plans/2026-10-27-issue-unassigned-cached-minutes-preview.md)と、実験先のmanifestで確認する。
