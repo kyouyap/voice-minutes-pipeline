@@ -6,7 +6,7 @@
 
 | 作業 | 状態 | 根拠・現行正本 |
 | --- | --- | --- |
-| テストの責務別配置と分類規約（#7） | 実装済み（最終レビュー・検証待ち、人間による設計・計画文書の承認は未確認） | [Issue #7](https://github.com/kyouyap/voice-minutes-pipeline/issues/7)と2026-10-27の利用者によるテスト配置追加依頼。[設計](specs/2026-10-27-issue-7-test-source-mapping-design.md)・[計画](plans/2026-10-27-issue-7-test-source-mapping.md)。現行正本は[テスト規約](../../tests/AGENTS.md)・[検証戦略](../development/testing_strategy.md)。実施・検証結果は対応PRを根拠とする。 |
+| テストの責務別配置と分類規約（#7） | 実装・独立レビュー済み（main統合と人間による設計・計画文書の承認は未確認） | [Issue #7](https://github.com/kyouyap/voice-minutes-pipeline/issues/7)と2026-10-27の利用者によるテスト配置追加依頼。[設計](specs/2026-10-27-issue-7-test-source-mapping-design.md)・[計画](plans/2026-10-27-issue-7-test-source-mapping.md)。現行正本は[テスト規約](../../tests/AGENTS.md)・[検証戦略](../development/testing_strategy.md)。実装は`b7ef7b7`・`329f15a`。taskレビュー2件とbranch全体レビューでCritical / Importantなし。最終検証・公開状態は対応PRを根拠とする。 |
 | Minutes中心の議事録生成への移行計画 | main統合・push済み、新worker起動確認済み | 2026-10-26の会話で内容承認。[実装計画](plans/2026-10-26-issue-unassigned-minutes-centered-pipeline.md)の6タスクを2026-10-27に完了。最終4指摘を`5549d94`、SQLite復元互換性を`9b7c3a0`で修正・独立レビュー済み。mainの全210テスト成功。利用者の依頼でpush・起動し、実行先とheartbeatを確認。[検証記録](verification.md)を根拠とし、実録音の一連処理は未確認。 |
 | 既存データから新方式への切替 | 実装・合成検証済み（本版worker起動確認済み） | 2026-10-26の会話で、完成済みページは維持し、生成済み議事録は保存・確認を再開、未生成の録音から新方式を使う方針を利用者が確認。[切替方針の正本](../project/architecture.md#既存データからの切替)。録音日ではなく生成・公開状態で判断。2026-10-27にworkerを切り替え、既存12件のdoneを維持。互換処理は旧未完了ジョブと既存backupの復旧で不要と確認するまで残す。 |
 | Componentの入出力と成果物の受け渡し | 実装・合成検証済み（本版worker起動確認済み） | 2026-10-26の会話で、Minutesの標準出力を基本に逐語録を加えてローカル保存し、参照先をNotion公開へ渡す方式を利用者が確認。契約の正本は[実装規約](../../src/AGENTS.md#componentの入力処理出力)。投稿再開は保存済みの同じ生成結果を使用。native get JSONのsnapshotとArtifactRefで接続。 |
