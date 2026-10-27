@@ -1,0 +1,558 @@
+diff --git a/crates/core/src/diarize.rs b/crates/core/src/diarize.rs
+index f0a424b..17ba133 100644
+--- a/crates/core/src/diarize.rs
++++ b/crates/core/src/diarize.rs
+@@ -4547,6 +4547,19 @@ mod tests {
+         drop(retained);
+     }
+ 
++    /// Given: 2時間と125分の境界。When: frame数を検査する。Then: 上限だけを拒否する。
++    #[test]
++    fn long_audio_frame_boundaries_need_no_audio_allocation() {
++        for rate in [16_000_u32, 44_100, 48_000] {
++            let two_hours = u64::from(rate) * 7_200;
++            let limit = u64::from(rate) * 7_500;
++            for frames in [two_hours - 1, two_hours, two_hours + 1, limit] {
++                assert!(check_diarization_source_frame(frames, rate).is_ok());
++            }
++            assert!(check_diarization_source_frame(limit + 1, rate).is_err());
++        }
++    }
++
+     #[cfg(feature = "diarize")]
+     #[test]
+     fn high_rate_diarization_duration_budget_is_rate_aware_without_allocation() {
+diff --git a/crates/core/src/pipeline.rs b/crates/core/src/pipeline.rs
+index c45fd97..e3e5fbd 100644
+--- a/crates/core/src/pipeline.rs
++++ b/crates/core/src/pipeline.rs
+@@ -292,6 +292,64 @@ fn auto_resolution_detail(reason: &'static str) -> &'static str {
+         .unwrap_or(reason)
+ }
+ 
++/// 音声秒数が既知の場合だけ処理時間との比率を記録する。
++fn stage_metrics(outcome: &str, duration_ms: u64, audio_seconds: f64) -> serde_json::Value {
++    let mut fields = serde_json::json!({ "outcome": outcome });
++    if audio_seconds.is_finite() && audio_seconds > 0.0 {
++        fields["audio_seconds"] = serde_json::json!(audio_seconds);
++        let rtf = duration_ms as f64 / 1000.0 / audio_seconds;
++        if rtf.is_finite() {
++            fields["rtf"] = serde_json::json!(rtf);
++        }
++    }
++    fields
++}
++
++/// 話者の由来や任意のエラー本文を含めず、終了結果を記録する。
++fn diarization_step_fields(
++    outcome: &diarize::DiarizationOutcome,
++    duration_ms: u64,
++    audio_seconds: f64,
++) -> serde_json::Value {
++    let (status, reason_code) = match outcome {
++        diarize::DiarizationOutcome::Result(_) => ("ok", None),
++        diarize::DiarizationOutcome::Skipped { .. } => ("skipped", Some("degraded_capture")),
++        diarize::DiarizationOutcome::NotConfigured { reason } => (
++            if matches!(reason, diarize::DiarizationUnavailable::Disabled) {
++                "skipped"
++            } else {
++                "error"
++            },
++            Some(reason.reason_code()),
++        ),
++    };
++    let mut fields = stage_metrics(status, duration_ms, audio_seconds);
++    if let Some(reason) = reason_code {
++        fields["reason_code"] = serde_json::json!(reason);
++    }
++    if let diarize::DiarizationOutcome::Result(result) = outcome {
++        fields["speakers"] = serde_json::json!(result.num_speakers);
++        fields["segments"] = serde_json::json!(result.segments.len());
++    }
++    fields
++}
++
++/// 終了を記録し、両保存経路へ同じ失敗理由を返す。
++fn log_diarization_outcome(
++    outcome: &diarize::DiarizationOutcome,
++    started: std::time::Instant,
++    audio_seconds: f64,
++) -> Option<diarize::DiarizationUnavailable> {
++    let duration_ms = started.elapsed().as_millis() as u64;
++    logging::log_step(
++        "diarize",
++        "audio",
++        duration_ms,
++        diarization_step_fields(outcome, duration_ms, audio_seconds),
++    );
++    outcome.unavailable_reason().cloned()
++}
++
+ /// Records a [`ProcessingWarning`] when diarization ran but produced no
+ /// speaker labels.
+ ///
+@@ -2288,46 +2346,71 @@ fn transcribe_prepared_input_with_hints(
+     config: &Config,
+     decode_hints: crate::transcribe::DecodeHints,
+ ) -> Result<PreparedTranscriptionResult, crate::error::TranscribeError> {
+-    if input_authority.is_none() {
+-        if let PreparedTranscriptionInput::IndependentStems(stems) = prepared {
+-            // Sequential calls bound model memory; this is final processing,
+-            // never the live capture/optional-consumer path. A short response
+-            // on one track must not fail the whole meeting's word threshold.
+-            let mut source_config = config.clone();
+-            source_config.transcription.min_words = 0;
+-            return transcribe_independent_stems(stems, |path| {
++    let started = std::time::Instant::now();
++    logging::log_step(
++        "transcribe.start",
++        "audio",
++        0,
++        serde_json::json!({ "outcome": "started" }),
++    );
++    let result: Result<PreparedTranscriptionResult, crate::error::TranscribeError> = (|| {
++        if input_authority.is_none() {
++            if let PreparedTranscriptionInput::IndependentStems(stems) = prepared {
++                // Sequential calls bound model memory; this is final processing,
++                // never the live capture/optional-consumer path. A short response
++                // on one track must not fail the whole meeting's word threshold.
++                let mut source_config = config.clone();
++                source_config.transcription.min_words = 0;
++                return transcribe_independent_stems(stems, |path| {
++                    crate::transcription_coordinator::transcribe_path_for_content_with_hints(
++                        path,
++                        content_type,
++                        &source_config,
++                        decode_hints
++                            .clone()
++                            .with_audio_format_extension("wav")
++                            .with_source_timeline(),
++                    )
++                });
++            }
++        }
++        let transcription =
++            if let Some(authority) = input_authority.or_else(|| prepared.internal_authority()) {
++                crate::transcription_coordinator::transcribe_authorized_path_for_content_with_hints(
++                    authority,
++                    content_type,
++                    config,
++                    decode_hints,
++                )
++            } else {
+                 crate::transcription_coordinator::transcribe_path_for_content_with_hints(
+-                    path,
++                    &prepared.processing_path(original),
+                     content_type,
+-                    &source_config,
+-                    decode_hints
+-                        .clone()
+-                        .with_audio_format_extension("wav")
+-                        .with_source_timeline(),
++                    config,
++                    decode_hints,
+                 )
+-            });
+-        }
+-    }
+-    let transcription =
+-        if let Some(authority) = input_authority.or_else(|| prepared.internal_authority()) {
+-            crate::transcription_coordinator::transcribe_authorized_path_for_content_with_hints(
+-                authority,
+-                content_type,
+-                config,
+-                decode_hints,
+-            )
+-        } else {
+-            crate::transcription_coordinator::transcribe_path_for_content_with_hints(
+-                &prepared.processing_path(original),
+-                content_type,
+-                config,
+-                decode_hints,
+-            )
+-        }?;
+-    Ok(PreparedTranscriptionResult {
+-        transcription,
+-        sources: None,
+-    })
++            }?;
++        Ok(PreparedTranscriptionResult {
++            transcription,
++            sources: None,
++        })
++    })();
++    let audio_seconds = result
++        .as_ref()
++        .map(|result| result.transcription.stats.audio_duration_secs)
++        .unwrap_or(f64::NAN);
++    let duration_ms = started.elapsed().as_millis() as u64;
++    logging::log_step(
++        "transcribe.end",
++        "audio",
++        duration_ms,
++        stage_metrics(
++            if result.is_ok() { "ok" } else { "error" },
++            duration_ms,
++            audio_seconds,
++        ),
++    );
++    result
+ }
+ 
+ fn transcribe_independent_stems(
+@@ -5289,6 +5372,7 @@ where
+     let mut diarization_num_speakers = 0usize;
+     let mut diarization_from_stems = false;
+     let mut diarization_unavailable: Option<crate::diarize::DiarizationUnavailable> = None;
++    let mut audio_seconds = f64::NAN;
+     let mut degraded_ml_fallback = false;
+     let mut diarization_embeddings: std::collections::HashMap<String, Vec<f32>> =
+         std::collections::HashMap::new();
+@@ -5300,11 +5384,18 @@ where
+     if config.diarization.engine != "none" && artifact.frontmatter.r#type == ContentType::Meeting {
+         on_progress(PipelineStage::Diarizing);
+         let diarize_start = std::time::Instant::now();
++        logging::log_step(
++            "diarize.start",
++            "audio",
++            0,
++            serde_json::json!({ "outcome": "started" }),
++        );
+         let audio_duration = if let Some(input) = input_authority {
+             diarize::audio_duration_secs_authorized(input).unwrap_or(f64::INFINITY)
+         } else {
+             diarize::audio_duration_secs(diarization_audio_path).unwrap_or(f64::INFINITY)
+         };
++        audio_seconds = audio_duration;
+         let transcript_windows = build_transcript_windows(&transcript, audio_duration);
+         let ctx = diarize::DiarizationContext {
+             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
+@@ -5319,9 +5410,9 @@ where
+         } else {
+             diarize::diarize_with_context(diarization_audio_path, config, ctx)
+         };
++        diarization_unavailable = log_diarization_outcome(&outcome, diarize_start, audio_duration);
+         match outcome {
+             diarize::DiarizationOutcome::Result(result) => {
+-                let diarize_ms = diarize_start.elapsed().as_millis() as u64;
+                 diarization_num_speakers = result.num_speakers;
+                 diarization_from_stems = result.source_aware;
+                 degraded_ml_fallback = is_degraded_ml_fallback_result(&result);
+@@ -5332,17 +5423,6 @@ where
+                 }
+                 diarization_embeddings = result.speaker_embeddings.clone();
+                 speaker_embedding_segments = result.speaker_embedding_segments.clone();
+-                logging::log_step(
+-                    "diarize",
+-                    &diagnostic_audio_target,
+-                    diarize_ms,
+-                    serde_json::json!({
+-                        "speakers": result.num_speakers,
+-                        "segments": result.segments.len(),
+-                        "first_segment_start": result.segments.first().map(|s| s.start),
+-                        "last_segment_end": result.segments.last().map(|s| s.end),
+-                    }),
+-                );
+                 transcript = match &artifact.source_transcript {
+                     Some(sources) => sources.apply_speakers(&transcript, &result),
+                     None => diarize::apply_speakers(&transcript, &result),
+@@ -5350,35 +5430,9 @@ where
+                 log_rendered_label_collapse_diagnostic(diagnostic_audio_path, &result, &transcript);
+             }
+             diarize::DiarizationOutcome::Skipped { reason } => {
+-                let diarize_ms = diarize_start.elapsed().as_millis() as u64;
+-                logging::log_step(
+-                    "diarize",
+-                    &diagnostic_audio_target,
+-                    diarize_ms,
+-                    serde_json::json!({
+-                        "skipped": true,
+-                        "reason": "degraded_capture",
+-                        "failure_kind": format!("{:?}", reason.failure_kind),
+-                    }),
+-                );
+                 recording_health = Some(reason.into());
+             }
+-            diarize::DiarizationOutcome::NotConfigured { reason } => {
+-                // A bare `{"skipped": true}` here made an operator-disabled
+-                // engine indistinguishable from a recording that exceeded
+-                // `MAX_DIARIZATION_SECONDS`. Both ship unlabeled transcripts.
+-                diarization_unavailable = Some(reason.clone());
+-                logging::log_step(
+-                    "diarize",
+-                    &diagnostic_audio_target,
+-                    diarize_start.elapsed().as_millis() as u64,
+-                    serde_json::json!({
+-                        "skipped": true,
+-                        "reason": reason.reason_code(),
+-                        "detail": reason.detail(),
+-                    }),
+-                );
+-            }
++            diarize::DiarizationOutcome::NotConfigured { .. } => {}
+         }
+     }
+ 
+@@ -5407,6 +5461,13 @@ where
+         // Notes are passed separately so the agent path can byte-budget them
+         // apart from the transcript and keep the screenshot coverage bound
+         // derived from transcript text only.
++        let summary_started = std::time::Instant::now();
++        logging::log_step(
++            "summarize.start",
++            "audio",
++            0,
++            serde_json::json!({ "outcome": "started" }),
++        );
+         let report = summarize::summarize_with_template_report(
+             &transcript,
+             context.user_notes.as_deref(),
+@@ -5415,6 +5476,21 @@ where
+             context.template.as_ref(),
+             Some(&audio_log_target),
+         );
++        let summary_ms = summary_started.elapsed().as_millis() as u64;
++        logging::log_step(
++            "summarize.end",
++            "audio",
++            summary_ms,
++            stage_metrics(
++                if report.summary.is_some() {
++                    "ok"
++                } else {
++                    "error"
++                },
++                summary_ms,
++                audio_seconds,
++            ),
++        );
+         summary_coverage = report.coverage;
+         report.summary.map(|summary| {
+             let summary_chars = summary_signal_chars(&summary);
+@@ -5987,6 +6063,7 @@ where
+     };
+ 
+     // Step 2: Diarize (optional — depends on config.diarization.engine)
++    let mut diarization_unavailable = None;
+     let mut diarization_num_speakers: usize = 0;
+     let mut diarization_from_stems = false;
+     let mut degraded_ml_fallback = false;
+@@ -6002,6 +6079,13 @@ where
+     {
+         on_progress(PipelineStage::Diarizing);
+         tracing::info!(step = "diarize", "running speaker diarization");
++        let diarize_start = std::time::Instant::now();
++        logging::log_step(
++            "diarize.start",
++            "audio",
++            0,
++            serde_json::json!({ "outcome": "started" }),
++        );
+         let audio_duration = if let Some(input) = input_authority {
+             diarize::audio_duration_secs_authorized(input).unwrap_or(f64::INFINITY)
+         } else {
+@@ -6021,6 +6105,8 @@ where
+         } else {
+             diarize::diarize_with_context(diarization_audio_path, config, ctx)
+         };
++        diarization_unavailable =
++            log_diarization_outcome(&outcome, diarize_start, filter_stats.audio_duration_secs);
+         match outcome {
+             diarize::DiarizationOutcome::Result(result) => {
+                 diarization_num_speakers = result.num_speakers;
+@@ -6118,6 +6204,13 @@ where
+         // passed separately so the agent path can byte-budget them apart from
+         // the transcript and keep the screenshot coverage bound derived from
+         // transcript text only.
++        let summary_started = std::time::Instant::now();
++        logging::log_step(
++            "summarize.start",
++            "audio",
++            0,
++            serde_json::json!({ "outcome": "started" }),
++        );
+         let report = summarize::summarize_with_template_report(
+             &transcript,
+             user_notes.as_deref(),
+@@ -6126,6 +6219,21 @@ where
+             template,
+             Some(&audio_log_target),
+         );
++        let summary_ms = summary_started.elapsed().as_millis() as u64;
++        logging::log_step(
++            "summarize.end",
++            "audio",
++            summary_ms,
++            stage_metrics(
++                if report.summary.is_some() {
++                    "ok"
++                } else {
++                    "error"
++                },
++                summary_ms,
++                filter_stats.audio_duration_secs,
++            ),
++        );
+         summary_coverage = report.coverage;
+         report.summary.map(|s| {
+             let summary_chars = summary_signal_chars(&s);
+@@ -6409,6 +6517,9 @@ where
+     if let Some(warning) = detect_engine_fallback_warning(config) {
+         summarization_warnings.push(warning);
+     }
++    if let Some(warning) = detect_diarization_warning(diarization_unavailable.as_ref()) {
++        summarization_warnings.push(warning);
++    }
+     if let Some(warning) = detect_silent_remote_stem_warning(
+         content_type,
+         audio_path,
+@@ -9102,6 +9213,86 @@ mod tests {
+             .contains("engine `claude`"));
+     }
+ 
++    /// Given: 架空の失敗理由。When: 工程記録を作る。Then: 固定コードだけを残す。
++    #[test]
++    fn diarization_step_fields_keep_safe_outcomes_and_warning_reasons() {
++        use diarize::{DiarizationOutcome, DiarizationUnavailable};
++        for reason in [
++            DiarizationUnavailable::WorkerTimedOut,
++            DiarizationUnavailable::WorkerBusy,
++            DiarizationUnavailable::EngineFailed("synthetic-private-error".into()),
++            DiarizationUnavailable::Disabled,
++        ] {
++            let outcome = DiarizationOutcome::NotConfigured {
++                reason: reason.clone(),
++            };
++            let fields = diarization_step_fields(&outcome, 2000, 4.0);
++            assert_eq!(fields["reason_code"], reason.reason_code());
++            assert_eq!(
++                fields["outcome"],
++                if reason == DiarizationUnavailable::Disabled {
++                    "skipped"
++                } else {
++                    "error"
++                }
++            );
++            assert_eq!(fields["rtf"], 0.5);
++            assert!(!fields.to_string().contains("synthetic-private-error"));
++            assert_eq!(
++                detect_diarization_warning(outcome.unavailable_reason()).is_some(),
++                reason != DiarizationUnavailable::Disabled
++            );
++        }
++        let result = DiarizationOutcome::Result(diarize::DiarizationResult {
++            num_speakers: 2,
++            segments: vec![diarize::SpeakerSegment {
++                speaker: "synthetic-private-speaker".into(),
++                start: 0.0,
++                end: 4.0,
++            }],
++            ..Default::default()
++        });
++        let fields = diarization_step_fields(&result, 2000, 4.0);
++        assert_eq!(fields["outcome"], "ok");
++        assert_eq!(fields["speakers"], 2);
++        assert_eq!(fields["segments"], 1);
++        assert!(!fields.to_string().contains("synthetic-private-speaker"));
++        assert!(detect_diarization_warning(result.unavailable_reason()).is_none());
++        let skipped = DiarizationOutcome::Skipped {
++            reason: diarize::DegradedCapture {
++                failure_kind: diarize::FailureKind::Silent,
++                capture_backend: "synthetic-private-backend".into(),
++                capture_source: diarize::CaptureSource::System,
++                voice_active_ratio: None,
++                system_active_ratio: None,
++                observed_signal: diarize::ObservedSignal {
++                    frames_captured: 0,
++                    max_rms: 0.0,
++                    avg_rms: 0.0,
++                },
++                diagnostic_confidence: diarize::DiagnosticConfidence::Inferred,
++            },
++        };
++        let fields = diarization_step_fields(&skipped, 2000, 4.0);
++        assert_eq!(fields["outcome"], "skipped");
++        assert_eq!(fields["reason_code"], "degraded_capture");
++        assert!(!fields.to_string().contains("synthetic-private-backend"));
++    }
++
++    /// Given: 音声秒数が未取得。When: 比率を計算する。Then: 数値を捏造しない。
++    #[test]
++    fn stage_metrics_omit_invalid_audio_seconds() {
++        for seconds in [0.0, -1.0, f64::NAN, f64::INFINITY] {
++            let fields = stage_metrics("error", 2000, seconds);
++            assert!(fields.get("audio_seconds").is_none());
++            assert!(fields.get("rtf").is_none());
++            assert_eq!(fields["outcome"], "error");
++        }
++        let fields = stage_metrics("ok", 2000, 4.0);
++        assert_eq!(fields["audio_seconds"], 4.0);
++        assert_eq!(fields["rtf"], 0.5);
++    }
++
+     #[test]
+     fn diarization_warning_names_the_reason_labels_were_lost() {
+         // The regression this guards: a recording longer than
+@@ -12855,6 +13046,62 @@ mod prepare_transcription_input_tests {
+         run(&mov, &config);
+     }
+ 
++    /// Given: 架空音声と欠落入力。When: 共通ASR入口を実行する。Then: 安全な開始・終了と失敗理由を残す。
++    #[cfg(all(unix, not(feature = "whisper")))]
++    #[test]
++    fn stage_logs_cover_success_error_and_preserve_diarization_reason() {
++        let _env_lock = crate::test_home_env_lock();
++        let dir = tempfile::TempDir::new().unwrap();
++        let _home = EnvVarGuard::set("HOME", dir.path());
++        let _data = EnvVarGuard::set("MINUTES_DATA_DIR", dir.path().join("data"));
++        let source = dir.path().join("synthetic-private-input.wav");
++        write_audible_wav(&source);
++        let config = Config::default();
++        let run = |path: &Path| {
++            transcribe_prepared_input_with_hints(
++                &PreparedTranscriptionInput::Original,
++                path,
++                None,
++                ContentType::Meeting,
++                &config,
++                Default::default(),
++            )
++        };
++        assert!(run(&source).is_ok());
++        assert!(run(&dir.path().join("synthetic-private-missing.wav")).is_err());
++        let unavailable =
++            diarize::DiarizationUnavailable::EngineFailed("synthetic-private-error".into());
++        let reason = log_diarization_outcome(
++            &diarize::DiarizationOutcome::NotConfigured {
++                reason: unavailable.clone(),
++            },
++            std::time::Instant::now(),
++            1.0,
++        );
++        assert_eq!(reason, Some(unavailable));
++        assert_eq!(
++            detect_diarization_warning(reason.as_ref()).unwrap().reason,
++            "engine_failed"
++        );
++        let text = fs::read_to_string(logging::log_path()).unwrap();
++        assert!(!text.contains("synthetic-private"));
++        let records: Vec<serde_json::Value> = text
++            .lines()
++            .map(|line| serde_json::from_str(line).unwrap())
++            .collect();
++        assert_eq!(records.len(), 5);
++        assert_eq!(records[0]["step"], "transcribe.start");
++        assert_eq!(records[1]["step"], "transcribe.end");
++        assert_eq!(records[1]["extra"]["outcome"], "ok");
++        assert_eq!(records[1]["extra"]["audio_seconds"], 1.0);
++        assert!(records[1]["extra"]["rtf"].is_number());
++        assert_eq!(records[2]["step"], "transcribe.start");
++        assert_eq!(records[3]["extra"]["outcome"], "error");
++        assert!(records[3]["extra"].get("audio_seconds").is_none());
++        assert_eq!(records[4]["extra"]["reason_code"], "engine_failed");
++        assert!(records.iter().all(|record| record["file"] == "audio"));
++    }
++
+     #[cfg(all(unix, not(feature = "whisper")))]
+     fn assert_typed_mix_reached_transcriber(transcript: &str) {
+         assert!(transcript.contains("Transcription placeholder"));

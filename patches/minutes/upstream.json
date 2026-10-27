@@ -4,7 +4,8 @@
   "commit": "8f4aa2fbeea7e7563341c334949d016053403d33",
   "patches": [
     "0001-meeting-output.patch",
-    "0002-restricted-codex.patch"
+    "0002-restricted-codex.patch",
+    "0003-long-audio-observability.patch"
   ],
   "build_features": [
     "parakeet",
@@ -13,6 +14,7 @@
   ],
   "patch_sha256": {
     "0001-meeting-output.patch": "c2141bfe0e5f738fad2275ff551c1e0fff50f8b01fa3090d4a534fdbbbc011e2",
-    "0002-restricted-codex.patch": "82112b67cef4f7b21e09160217e7fe23cd79c091ebfc062dbd71c7d54cee1d23"
+    "0002-restricted-codex.patch": "82112b67cef4f7b21e09160217e7fe23cd79c091ebfc062dbd71c7d54cee1d23",
+    "0003-long-audio-observability.patch": "fe2c9ed2f1132b5f5443a12216c85b6efd50c92e2c8b6f4e66b646edb36e17ba"
   }
 }
