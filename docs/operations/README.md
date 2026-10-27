@@ -12,6 +12,8 @@
 
 ## 状態確認
 
+Minutes内部の進捗と処理時間は[工程記録](processing-metrics.md)で確認します。SQLiteの`stage`とは測定範囲が異なります。
+
 ```sh
 ./scripts/vmp status
 ./scripts/vmp healthcheck --remote

@@ -28,6 +28,7 @@
 - [Minutes導入・切替](operations/minutes-cutover.md): 本版のbinary、モデル、認証、設定の準備とrollback。
 - [iPhone設定](operations/iphone.md): 現行のJust Press Record入力。
 - [運用手順](operations/README.md): 状態確認、復旧、認証更新、バックアップ。
+- [工程時間と話者分離の状態](operations/processing-metrics.md): 新規工程ログ、RTF、SQLiteの状態との違い。
 
 ## 作業記録
 
