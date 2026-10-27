@@ -1,0 +1,113 @@
+diff --git a/crates/core/src/pipeline.rs b/crates/core/src/pipeline.rs
+--- a/crates/core/src/pipeline.rs
++++ b/crates/core/src/pipeline.rs
+@@ -7117,7 +7117,13 @@
+         .filter(|word| !word.is_empty())
+         .collect();
+ 
+-    if words.len() < 2 || words.len() > 12 {
++    // 日本語の題名は空白で単語を区切らないため、英語の最小語数を適用しない。
++    let unspaced_japanese = words.len() == 1
++        && words[0].chars().any(|c| {
++            matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
++        })
++        && words[0].chars().filter(|c| c.is_alphanumeric()).count() >= 2;
++    if (words.len() < 2 && !unspaced_japanese) || words.len() > 12 {
+         return false;
+     }
+ 
+@@ -7131,6 +7137,11 @@
+         "sync",
+         "untitled",
+         "untitled recording",
++        "会議",
++        "議事録",
++        "録音",
++        "メモ",
++        "無題",
+     ];
+     if generic_exact.contains(&normalized.as_str()) {
+         return false;
+@@ -9959,6 +9970,82 @@
+             .contains("command-rx-codebase-walkthrough"));
+         let content = std::fs::read_to_string(&result.path).unwrap();
+         assert!(content.contains("title: \"Command RX Codebase Walkthrough\""));
++    }
++
++    /// Given 空白のない日本語候補、When タイトル検査、Then 単語区切りなしでも許可する。
++    #[test]
++    fn llm_title_quality_accepts_japanese_without_spaces() {
++        for candidate in [
++            "公開日と負荷試験の確認",
++            "キャッシュ利用案の検討",
++            "公開日変更案",
++        ] {
++            assert!(llm_title_passes_quality(candidate), "{candidate}");
++        }
++    }
++
++    /// Given 不適切な候補、When タイトル検査、Then 従来の長さ・英語・汎用語検査を維持する。
++    #[test]
++    fn llm_title_quality_preserves_existing_rejections() {
++        for candidate in [
++            "",
++            " ",
++            "Architecture",
++            "Architecture・",
++            "Architectureー",
++            "あ",
++            "会議",
++            "議事録",
++            "録音",
++            "メモ",
++            "無題",
++            "Meeting",
++            "Untitled Recording",
++            "Meeting Notes",
++            "I'll create a concise meeting title for 公開日変更",
++            "one two three four five six seven eight nine ten eleven twelve thirteen",
++        ] {
++            assert!(!llm_title_passes_quality(candidate), "{candidate}");
++        }
++        assert!(!llm_title_passes_quality(&"あ".repeat(81)));
++        assert!(llm_title_passes_quality(&"あ".repeat(80)));
++        assert!(llm_title_passes_quality("API Release Planning"));
++    }
++
++    /// Given 生成済み日本語候補、When 適用、Then 既定値へ戻らず保存済みtitleへ反映する。
++    #[test]
++    fn llm_title_refinement_applies_japanese_title() {
++        let (_dir, mut result, mut frontmatter) = write_test_meeting("Untitled Recording");
++        let summary = sample_summary();
++        let title = "公開日と負荷試験の確認";
++        let decision = maybe_refine_title_with_llm(
++            "Untitled Recording",
++            None,
++            Some("架空の公開日と負荷試験について確認した。"),
++            Some(&summary),
++            &markdown::EntityLinks::default(),
++            &Config::default(),
++            |_, _, _, _| {
++                Ok(summarize::TitleRefinement {
++                    title: title.into(),
++                    model: "agent:codex".into(),
++                    input_chars: 32,
++                })
++            },
++        );
++        assert_eq!(decision.final_title, title);
++        assert_eq!(decision.outcome, "llm");
++        apply_title_generation(
++            Path::new("/tmp/synthetic-title-input.wav"),
++            &mut result,
++            &mut frontmatter,
++            decision,
++            |_, _| {},
++        );
++        assert_eq!(result.title, title);
++        assert_eq!(frontmatter.title, title);
++        let content = std::fs::read_to_string(&result.path).unwrap();
++        assert!(content.contains(title));
+     }
+ 
+     #[test]
