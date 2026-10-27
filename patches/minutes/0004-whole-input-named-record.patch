@@ -505,10 +505,60 @@ diff --git a/crates/core/src/resummarize.rs b/crates/core/src/resummarize.rs
                          complete: false,
                          transcript_bytes: 120_000,
                          notes_bytes: 40,
-@@ -1726,6 +1732,44 @@
+@@ -1726,6 +1732,94 @@
          assert_eq!(fs::read(&path).unwrap(), expected_user_edit);
      }
  
++    /// Given 未解析TODOを返す代替CLI、When previewとapply、Then 失敗し元Markdownを保持する。
++    #[cfg(unix)]
++    #[test]
++    fn whole_named_malformed_lists_never_rewrite_preview_or_apply() {
++        use std::os::unix::fs::PermissionsExt;
++        for malformed in ["未宣言: 作業", "* 未宣言: 作業"] {
++            for apply in [false, true] {
++                let dir = TempDir::new().unwrap();
++                let path = write_meeting(&dir);
++                let original = fs::read(&path).unwrap();
++                let agent = dir.path().join("claude");
++                let response = dir.path().join("response");
++                fs::write(&response, format!("SUMMARY:\n概要\nCATEGORY:\n打ち合わせ\nKEY POINTS:\n- 架空の要点\nDECISIONS:\nACTION ITEMS:\n{malformed}\nOPEN QUESTIONS:\nCOMMITMENTS:\nPARTICIPANTS:\n- 架空担当\nEDITED TRANSCRIPT:\n### 予定\n- **架空担当**: 確認します。\nUNCERTAINTIES:\nEND MEETING RECORD")).unwrap();
++                fs::write(
++                    &agent,
++                    format!("#!/bin/sh\ncat >/dev/null\ncat '{}'\n", response.display()),
++                )
++                .unwrap();
++                fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
++                let mut config = test_config();
++                config.summarization.engine = "agent".into();
++                config.summarization.agent_command = agent.to_str().unwrap().into();
++                let template = Template::from_str("---\nname: synthetic\nslug: synthetic\nversion: 1.0.0\nadditional_instructions: MEETING_RECORD_V1 MEETING_RECORD_WHOLE_NAMED_V1\n---\n", crate::template::TemplateSource::User, None, "synthetic").unwrap();
++                let result = resummarize_meeting_with_report(
++                    &path,
++                    &config,
++                    &ResummarizeOptions {
++                        apply,
++                        ..Default::default()
++                    },
++                    |transcript, notes, _| {
++                        summarize::summarize_with_template_report(
++                            transcript,
++                            notes,
++                            &[],
++                            &config,
++                            Some(&template),
++                            None,
++                        )
++                    },
++                );
++                let error = result.expect_err("unsupported TODO must not be a successful summary");
++                assert!(
++                    matches!(error, ResummarizeError::SummarizeFailed { ref reason, .. } if reason.contains("incomplete"))
++                );
++                assert_eq!(fs::read(&path).unwrap(), original);
++            }
++        }
++    }
++
 +    /// Given 新形式の生成結果、When previewとapply、Then 同じmetadataを返しpreviewは不変。
 +    #[test]
 +    fn whole_named_metadata_preview_and_apply() {
@@ -749,7 +799,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
          edited_transcript: edited.join("\n").trim_matches('\n').to_string(),
          category,
          uncertainties,
-@@ -906,6 +1006,105 @@
+@@ -906,6 +1006,128 @@
          );
      }
      Ok(())
@@ -778,6 +828,29 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
 +        .collect();
 +    if actual != headers {
 +        return Err("whole meeting record requires all sections in order".into());
++    }
++    // 旧parserが保持しない行を先に拒否し、項目が欠落した成功を防ぐ。
++    let list_headers = [
++        "KEY POINTS:",
++        "DECISIONS:",
++        "ACTION ITEMS:",
++        "OPEN QUESTIONS:",
++        "COMMITMENTS:",
++        "PARTICIPANTS:",
++        "UNCERTAINTIES:",
++    ];
++    let mut in_list_section = false;
++    for line in response.lines().map(str::trim) {
++        if headers.contains(&line) {
++            in_list_section = list_headers.contains(&line);
++        } else if in_list_section
++            && !line.is_empty()
++            && line
++                .strip_prefix("- ")
++                .is_none_or(|item| item.trim().is_empty())
++        {
++            return Err("unparsed meeting record list line".into());
++        }
 +    }
 +    let participant_section = response
 +        .split_once("PARTICIPANTS:\n")
@@ -855,7 +928,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
  }
  
  /// まとめの同名節を拒否し、mapとreduceで同じ曖昧性の境界を保つ。
-@@ -1599,6 +1798,18 @@
+@@ -1599,6 +1821,18 @@
  /// Independent per-call source budgets, excluding fixed instructions.
  /// At most 32 source chunks and 64 total model calls share one configured
  /// timeout. Inputs outside this envelope fail visibly instead of losing a tail.
@@ -874,7 +947,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
  const MAX_AGENT_TRANSCRIPT_BYTES: usize = 100_000;
  const MEETING_RECORD_SOURCE_BYTES: usize = 16_000;
  const MAX_AGENT_REDUCTION_BYTES: usize = 100_000;
-@@ -2291,6 +2502,59 @@
+@@ -2291,6 +2525,59 @@
  where
      F: FnMut(&str, &[PathBuf], std::time::Duration) -> Result<String, Box<dyn std::error::Error>>,
  {
@@ -934,7 +1007,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
      let meeting_record = system.contains("MEETING_RECORD_V1");
      let chunks = if meeting_record {
          plan_agent_source_with_limit(transcript, notes, MEETING_RECORD_SOURCE_BYTES)
-@@ -2298,6 +2562,7 @@
+@@ -2298,6 +2585,7 @@
          plan_agent_source(transcript, notes)
      };
      let mut coverage = SummaryCoverage {
@@ -942,7 +1015,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
          complete: false,
          transcript_bytes: transcript.len(),
          notes_bytes: notes.map_or(0, str::len),
-@@ -2528,8 +2793,14 @@
+@@ -2528,8 +2816,14 @@
      // deadline-bounded (see take_agent_output): a descendant that inherited the
      // pipe keeps it from reaching EOF, so an unconditional join would block the
      // caller for that descendant's lifetime on every completion path (#592).
@@ -959,10 +1032,35 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
      let (stderr_buf, stderr_handle) = spawn_agent_output_reader_limit(stderr, 64 * 1024);
  
      let mut write_result = None;
-@@ -4133,6 +4404,243 @@
+@@ -4133,6 +4427,268 @@
  #[cfg(test)]
  mod tests {
      use super::*;
++    /// Given 一覧節の未対応行、When 新形式解析、Then 欠落した成功を返さず旧方式を保つ。
++    #[test]
++    fn whole_named_rejects_unparsed_list_lines() {
++        for header in [
++            "KEY POINTS:",
++            "DECISIONS:",
++            "ACTION ITEMS:",
++            "OPEN QUESTIONS:",
++            "COMMITMENTS:",
++            "UNCERTAINTIES:",
++        ] {
++            for malformed in ["未宣言: 作業", "* 未宣言: 作業", "- "] {
++                let response = whole_named_response()
++                    .replace(&format!("{header}\n"), &format!("{header}\n{malformed}\n"));
++                assert!(
++                    parse_whole_named_response(&response).is_err(),
++                    "unsupported list line must fail closed"
++                );
++            }
++        }
++        let response =
++            whole_named_response().replace("ACTION ITEMS:\n", "ACTION ITEMS:\n未宣言: 作業\n");
++        assert!(parse_summary_response(&response).action_items.is_empty());
++    }
++
 +    /// Given 新識別子とagent以外のengine、When 生成入口、Then 旧方式へ戻らない。
 +    #[test]
 +    fn whole_named_unsupported_engines_fail_closed() {
@@ -1203,7 +1301,7 @@ diff --git a/crates/core/src/summarize.rs b/crates/core/src/summarize.rs
      #[cfg(unix)]
      /// Given 合成応答、When parse・format、Then 日本語と原ラベルと字下げを保持する。
      #[test]
-@@ -4962,6 +5470,7 @@
+@@ -4962,6 +5518,7 @@
      #[test]
      fn format_summary_produces_markdown() {
          let summary = Summary {

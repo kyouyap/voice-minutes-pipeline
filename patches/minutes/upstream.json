@@ -17,6 +17,6 @@
     "0001-meeting-output.patch": "c2141bfe0e5f738fad2275ff551c1e0fff50f8b01fa3090d4a534fdbbbc011e2",
     "0002-restricted-codex.patch": "82112b67cef4f7b21e09160217e7fe23cd79c091ebfc062dbd71c7d54cee1d23",
     "0003-long-audio-observability.patch": "fe2c9ed2f1132b5f5443a12216c85b6efd50c92e2c8b6f4e66b646edb36e17ba",
-    "0004-whole-input-named-record.patch": "57090ae7de9393140efe604e569ac9235c6b010cfe105e99a22d4988d1fbef99"
+    "0004-whole-input-named-record.patch": "c72dc7dc6587ebae7f97908cd61c7f61171b0b3cc9946106ef11f785113f5d21"
   }
 }
