@@ -1,0 +1,61 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4
+        with:
+          python-version: "3.11"
+
+      - name: Install validation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_directory="${RUNNER_TEMP}/validation-tools"
+          archive_directory="${RUNNER_TEMP}/validation-archives"
+          install -d "${tool_directory}" "${archive_directory}"
+
+          curl --fail --location --silent --show-error \
+            --output "${archive_directory}/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          printf '%s  %s\n' \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 \
+            "${archive_directory}/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "${archive_directory}/actionlint.tar.gz" \
+            -C "${archive_directory}" actionlint
+          install -m 0755 "${archive_directory}/actionlint" \
+            "${tool_directory}/actionlint"
+
+          curl --fail --location --silent --show-error \
+            --output "${archive_directory}/lychee.tar.gz" \
+            https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz
+          printf '%s  %s\n' \
+            1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a \
+            "${archive_directory}/lychee.tar.gz" | sha256sum --check
+          tar -xzf "${archive_directory}/lychee.tar.gz" \
+            -C "${archive_directory}"
+          install -m 0755 \
+            "${archive_directory}/lychee-x86_64-unknown-linux-gnu/lychee" \
+            "${tool_directory}/lychee"
+
+          printf '%s\n' "${tool_directory}" >> "${GITHUB_PATH}"
+
+      - name: Run checks
+        run: make check
+
+      - name: Build distributions
+        run: make build

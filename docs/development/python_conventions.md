@@ -1,18 +1,18 @@
 # Python 共通規約
 
-`src/`、`test/`、`bin/`、`notebook/category_data_audit/`、`notebook/category_classifier_comparison/` の Python コードに適用する。
+Python コードに適用する。
 新規・変更する関数から適用し、変更と無関係な一括改名や docstring の一括移行はしない。
 実装配置は [src/AGENTS.md](../../src/AGENTS.md)、テストの振る舞いの説明は
-[test/AGENTS.md](../../test/AGENTS.md)、共通の作業指示は [AGENTS.md](../../AGENTS.md) を参照する。
+[tests/AGENTS.md](../../tests/AGENTS.md)、共通の作業指示は [AGENTS.md](../../AGENTS.md) を参照する。補助スクリプトは [scripts/AGENTS.md](../../scripts/AGENTS.md) も読む。
 
-変更後はRuff、mypy、pytestと`make python-conventions`を実行します。
-検査器は規約の形とdoctestの結果を確認し、説明の意味や関数・ファイル分割の妥当性はレビューで確認します。
-検証入口の選択は[成果物横断の検証戦略](testing_strategy.md)を参照してください。
+変更後の検査は[成果物横断の検証戦略](testing_strategy.md)に従う。
+命名、日本語の Google Style docstring、Given / When / Then、分割の妥当性はレビューで確認する。
+規約専用の検査器とdoctestの一括実行は未導入であり、自動検査が実装済みという扱いにはしない。
 
 ## 命名と整形
 
 - 関数・メソッド・変数・引数・テスト・fixture は英語の ASCII `snake_case` にする。
-  例: `decode_category_pair`、`test_decode_category_pair_preserves_order`。
+  例: `read_marker`、`test_read_marker_preserves_recorded_at`。
 - クラスは英語の PascalCase、定数は英語の UPPER_SNAKE_CASE、非公開の名前は先頭に `_` を付ける。
 - 日本語で伝える業務条件や期待結果は docstring に書く。日本語をローマ字へ置換しただけの名前は避ける。
 - 外部 API やフレームワークが名前を指定するものは契約を優先する。
@@ -30,7 +30,7 @@
 1. **業務の概念を呼出式に残す。** 名前、引数、結果型と周囲の文脈から、
    対象データと操作の目的が分かるようにする。`source`、`result`、`df`などの役割・形式だけの
    名前は、対象がその場で明らかな場合に使う。離れた定義を読まないと中身が分からない場合は、
-   `unclassified_transactions`のように業務上の対象・状態を表す。
+   `pending_recordings`のように業務上の対象・状態を表す。
    全識別子を長くしたり、同じ接頭辞を繰り返したりすることを目的にしない。
 2. **重要な意味を残し、実現方法を内部に閉じる。** 母集団、除外・採否、結果の状態、
    外部への変更は呼出側の判断に必要な契約である。SDK、DOM、内部の配線を隠す際に、
@@ -40,7 +40,7 @@
    詳細条件や失敗時の動作はdocstringへ記載し、
    呼出側が内部実装を読んで復元する必要をなくす。
 3. **一つの場所では同じ説明の粒度を使う。** 業務手順には、同じ水準の業務操作を並べる。
-   実行単位・月単位などの対象範囲と、接続の寿命は見せる。部品の内部設定や配線を理解しないと
+   実行単位・録音単位などの対象範囲と、接続の寿命は見せる。部品の内部設定や配線を理解しないと
    業務順序を追えない場合は、準備をその能力を提供する部品へ閉じる。
    業務手順を組み立てる側（Service）が使う能力を選び、確定済み設定で準備することと、
    能力を提供する側（Component）が内部でSDK・Clientを組み立てることは区別する。
@@ -178,17 +178,17 @@ PRには対象API、読み手がどう解釈したか、見つかったずれと
 ## 関数の目的・分割・共有値
 
 新規・変更する関数に適用し、入口の `main()` と補助関数も同じ基準でレビューする。
-入口固有の実行順序・準備・後始末は [実装規約](../../src/AGENTS.md#実行入口の書き方) を参照する。
+入口固有の責務・依存は [実装規約](../../src/AGENTS.md#配置と責務)、補助スクリプトは [scripts/AGENTS.md](../../scripts/AGENTS.md) を参照する。
 
 1. **大きな手順と細かい作業を混ぜない。** 同じ関数には、同じ粒度の目的を並べる。
-   例えば「当月を処理する」と「APIキーを取得して接続を作る」を並べず、細かい準備を
+   例えば「録音を処理する」と「APIキーを取得して接続を作る」を並べず、細かい準備を
    目的が分かる補助関数にまとめる。呼出順だけで手順を追えるかを判断基準にする。
 2. **目的が分かる単位で分ける。** 名前と既存のdocstring規約に沿った説明から、
    呼出先を開かずに目的・結果・データ更新などの影響・失敗時の動作が分かるようにする。
    補助関数の中も同じ基準で確認し、準備と業務手順の混在を移しただけで完了にしない。
    既存の副作用・例外の説明は [docstring規約](#日本語の-google-style-docstring) に従う。
-3. **共有する値は一度作って渡す。** 同じ実行で共有するカテゴリ一覧などは一度生成し、
-   分類器と提案処理へ同じ値を渡す。利用側で安全のために再検証する場合は、生成の重複と
+3. **共有する値は一度作って渡す。** 同じ実行で共有する設定値などは一度確定し、
+   必要な処理へ同じ値を渡す。利用側で安全のために再検証する場合は、生成の重複と
    区別し、再検証する理由と責任を説明する。設定の一回確定と既存の安全検証は維持する。
 
 行数だけで合否を決めない。一つの目的を同じ粒度で追え、影響と失敗時の動作が分かる関数は
@@ -209,11 +209,10 @@ PRには対象API、読み手がどう解釈したか、見つかったずれと
 | 対象 | 整理する単位 |
 | --- | --- |
 | 実装（`src/`） | アーキテクチャの責務・依存方向に沿って分け、公開契約と処理順序を保つ |
-| テスト（`test/`） | 検証する振る舞い・責務ごとにまとめ、正常系・異常系・境界値と必要なfixtureを保つ |
-| 補助スクリプト（`bin/`） | 起動入口と目的のある補助処理を分け、入力検証・終了code・後始末を保つ |
-| Notebook関連Python（`notebook/category_data_audit/`、`notebook/category_classifier_comparison/`） | 集計・変換・外部I/Oなどの責務で分け、Notebookから利用する契約を保つ |
+| テスト（`tests/`） | 検証する振る舞い・責務ごとにまとめ、正常系・異常系・境界値と必要なfixtureを保つ |
+| 補助スクリプト（`scripts/`） | 起動入口と目的のある補助処理を分け、入力検証・終了code・後始末を保つ |
 
-この目安は上記の`.py`ファイルに適用し、`.ipynb`のJSON全体やcellの行数には適用しない。
+この目安は上記の`.py`ファイルに適用する。
 分割先は[アーキテクチャ](../project/architecture.md)と領域別規約に従う。
 行数を減らすために説明・安全検証・例外処理・テストケースを削ったり、複数の処理を一行へ詰めたりしない。
 行数だけを理由に小さなファイルや一行の委譲、不要な共通基盤を増やさない。
@@ -235,7 +234,6 @@ PRの設計・実装上のポイントには、対象ファイルと変更後の
 
 既存コードには変更時に段階的に適用する。変更ファイル全体の責務と長さを確認し、今回の変更に関係する範囲で
 整理する。無関係な分割が必要ならPRに理由と後続の整理範囲を記録し、この規約の追加だけで一括変更を要求しない。
-既存コードの整理は[#291](https://github.com/kyouyap/account_me/issues/291)で別に扱う。
 この目安のための行数によるCI合否判定や、文言の存在だけを確かめるpytestは追加しない。
 
 ## 型ヒントと検査範囲
@@ -243,17 +241,14 @@ PRの設計・実装上のポイントには、対象ファイルと変更後の
 - 対応下限はPython 3.11とする。実行時の依存・公開入口・主要ロジックの検証範囲は
   [Python対応範囲の検証](testing_strategy.md#python対応範囲の検証)に従う。
 - Python 3.11互換構文の型ヒントを必ず使用する。Python 3.12 以上専用の PEP 695 構文は使用しない。
-- `src/`、`notebook/category_data_audit/`、`notebook/category_classifier_comparison/`にstrictを適用する。
-- `test/`と`bin/`の完全型検査は後続段階へ延期する。
+- `pyproject.toml` の `[tool.mypy]` を正本とし、`files = ["src"]`、`strict = true` を適用する。
+  実行は `uv run --locked mypy` とし、入口側で対象パスやstrict設定を追加しない。
+- `tests/`と`scripts/`は現在のmypy検査対象に含めない。
   新規・変更するコードには型を付け、既存の型エラーを `ignore_errors` や広いエラーコード無効化で隠さない。
-- `pyproject.toml`を設定正本とし、三入口はmypyへ対象パスを渡さない。
-  `make typecheck` と pre-commit は `uv run mypy`、GitHub Actions は
-  lock 不整合と既定groupの導入を拒否する
-  `uv run --locked --no-default-groups --group ci-mypy mypy` を実行する。
-  対象パスや strict 設定を各入口で追加しない。
 - 外部型例外は型情報がない第三者 module に限定する。
   プロジェクト module への例外や全体の `ignore_missing_imports` は追加しない。
-- 型・設定モデルの例は [models.py](../../src/account_me/config/models.py) を参照する。
+- 型・設定モデルの例は [settings.py](../../src/voice_minutes/config/settings.py)、工程間の値型は
+  [models](../../src/voice_minutes/models/) を参照する。
 
 ## 日本語の Google Style docstring
 
@@ -277,48 +272,29 @@ PRの設計・実装上のポイントには、対象ファイルと変更後の
 モジュールは役割、クラスは責務と利用条件を説明する。
 NumPy 形式の `Parameters` と下線で区切る書式は新規・変更する docstring には使わない。
 
-既存の `encode_category_pair` に適用する docstring の例:
+以下は、docstringの書き方を示す架空の純粋関数の例であり、既存実装ではない。
 
 ```python
-"""カテゴリペアを保存用の JSON 文字列へ変換する。
+def display_speaker(name: str | None) -> str:
+    """名前が不明な話者の表示を補う。
 
-Args:
-    pair: 大項目と中項目の組。
+    Args:
+        name: 表示する名前。名前がない場合はNone。
 
-Returns:
-    大項目、中項目の順に格納した、区切り文字の後に空白を含まない JSON 文字列。
+    Returns:
+        指定された名前、または名前がない場合は「話者不明」。
 
-Examples:
-    >>> from account_me.models.label_management.category_pair_codec import encode_category_pair
-    >>> from account_me.models.label_management.review import CategoryPair
-    >>> encode_category_pair(CategoryPair("食費", "食料品"))
-    '["食費","食料品"]'
-"""
+    Examples:
+        >>> display_speaker("佐藤")
+        '佐藤'
+        >>> display_speaker(None)
+        '話者不明'
+    """
+    return name if name is not None else "話者不明"
 ```
 
-既存の `decode_category_pair` の例。内部で捕捉する JSON 解析例外ではなく、
-呼出側へ公開する `CategoryPairCodecError` の条件を記載する。
-
-```python
-"""JSON 文字列からカテゴリペアを復元する。
-
-Args:
-    value: 空でない二つの文字列を持つ JSON 配列の文字列表現。
-
-Returns:
-    入力の順序を保持した大項目と中項目の組。
-
-Raises:
-    CategoryPairCodecError: 入力が文字列でない、JSON として不正、
-        または配列の要素数・要素の型・空文字の条件を満たさない場合。
-
-Examples:
-    >>> from account_me.models.label_management.category_pair_codec import decode_category_pair
-    >>> from account_me.models.label_management.review import CategoryPair
-    >>> decode_category_pair('["食費","食料品"]') == CategoryPair("食費", "食料品")
-    True
-"""
-```
+外部操作では、内部で捕捉する技術的な例外だけでなく、呼出側へ公開する例外と発生条件を
+`Raises:`へ記載する。書き込み成否不明と再試行可能な失敗の区別は[実装規約](../../src/AGENTS.md#失敗と後始末)に従う。
 
 ## doctest の対象と書き方
 
@@ -326,7 +302,7 @@ Examples:
   すべての関数へ例を強制しない。例が理解を助ける関数に、代表的な入力と結果を書く。
 - `Examples:` に `>>>`、継続行には `...` を使い、その直後に実際の期待出力を書く。
   前提となる import と値を例内で用意し、別の docstring の実行順序に依存させない。
-- 合成データと固定値を使う。外部通信、ブラウザ、認証情報、実際の家計データ、
+- 合成データと固定値を使う。外部通信、ブラウザ、認証情報、実際の音声・会話本文、
   現在時刻、乱数、機械固有の絶対パスに依存させない。
 - 辞書・集合や浮動小数点の表現が不安定になる例は、並び順や比較対象を明示する。
   `ELLIPSIS` や `SKIP` を一律に付けて例の失敗を隠さない。
@@ -335,62 +311,30 @@ Examples:
 - 外部 I/O を伴う関数は Args / Returns / Raises と通常の pytest で契約を示す。
   実行できない疑似コードを doctest 形式にしない。
 
-### 分類データ監査でのdoctest判断
+### 外部操作とdoctestの境界
 
-`notebook/category_data_audit/business_rules/metrics.py` のように、固定した合成値だけで
-決まり、外部接続や保存先を必要としない集計・変換には `Examples:` のdoctestを採用する。
-既存の `_named_counts` と `audit_structure` の例はこの対象であり、実行可能な利用例として
-維持する。
+録音日時や表示値の決定的な変換は、固定した架空の値で説明できる場合にdoctestを使える。
+Minutes・Codexの起動、Notion API、iCloud、SQLiteやファイル保存に依存する例は、
+固定入力・一時保存先・外部操作の代替を使うpytestで確認する。
 
-BigQueryのdry-run・取得、YAML読込、DataFrameやCSVへの変換、snapshot・CSV・Markdown・SVGの
-ファイル保存、Notebook entrypointの環境変数・認証を伴う処理にはdoctestを追加しない。これらは
-認証情報、実データ、時刻、OS上のファイルや可視化環境に依存し得るため、Args / Returns / Raisesで
-契約を説明し、固定入力・一時保存先を使うpytestで確認する。
+## 自動検査とレビューの分担
 
-## 自動検査の実行
+現在のRuffは `pyproject.toml` の設定で実行する。pydocstyle・pydoclintや規約専用のAST検査、
+pre-commit hook、doctestの自動収集は設定されていない。
+日本語Google StyleやGiven / When / Thenが自動検査されると想定しない。
+必要な実行例の検証は対象を選んで行い、リポジトリ全体を無差別にimportしない。
 
-対象pathの正本は `pyproject.toml` の
-`[tool.account_me.python_conventions]` である。検査器は設定されたPythonファイルだけを、
-ファイルごとに一度だけASTとして解析する。モジュール、class、関数、async関数のすべての
-docstringを検査対象にし、private名、dunder名、Protocol、fixture、fake、入れ子の定義も
-省略しない。テスト関数だけはGiven / When / Thenを検査し、fixtureは通常のdocstring規約を
-適用する。
+Ruffはコードの静的な問題、mypyは設定された範囲の型、pytestは用意されたケースの振る舞いを確認する。
+実行入口とCIの検査コマンドは[成果物横断の検証戦略](testing_strategy.md)を正本とする。
 
-静的検査が成功した場合だけ、モジュール・class・関数・async関数のいずれかのdocstringに
-`>>>` を含むファイルを自動で収集してdoctestを実行する。収集結果はpath文字列順に重複を
-除き、対象がない場合はimportもpytest起動もしない。対象がある場合もpytest subprocessは
-一回だけ起動する。手動のdoctest allowlistは持たず、リポジトリ全体を無差別にimportしない。
-
-ローカル、Make、pre-commit、CIは同じ検査器と `pyproject.toml` の設定正本を使う。対象pathや
-doctest一覧をMakefile、hook、workflowへ複製せず、この規約だけのCI jobも追加しない。
-
-| 実行場所 | コマンドまたは設定 |
-| --- | --- |
-| 直接実行 | `uv run --locked python bin/check_python_conventions.py` |
-| Make | `make python-conventions` |
-| pre-commit | `pre-commit run python-conventions --all-files` |
-| CI | `.github/workflows/python-conventions.yaml` が `uv run --locked --no-default-groups --group ci-conventions python bin/check_python_conventions.py` を実行 |
-
-検査器の終了codeは、成功時が終了code 0、命名・docstring・BDD・doctestの違反時が終了code 1、
-設定不正またはPython構文解析不能時が終了code 2である。doctest失敗も終了code 1として扱う。
-
-RuffのpydocstyleはD101、D102、D103、D105、D106、D107、D205、D209、D301、D211、D212、
-D214、D215、D405、D406、D407、D408、D409、D410、D411、D412、D414、D417を選択する。
-このうちD101、D102、D103、D105、D106、D107は定義のdocstring欠落を検査する。previewの
-pydoclintはDOC201、DOC202、DOC402、DOC403、DOC501でReturns / Yields / Raisesの実装との
-整合を検査する。DOC502は選択しない。引数説明の必要性は一律には判定できないため、既存の
-D417とレビューで確認する。
-
-自動検査が保証するのは、名前とdocstringの構造、明示例の実行結果である。名前が業務概念を
-適切に表すか、Given / When / ThenやGoogle Styleの各節の説明と実装の意味が一致するか、
-必要な説明が十分かは保証しない。これらはレビューで確認する。doctestは利用例の検証であり、
-異常系・境界値の通常pytestを置き換えない。
+名前が業務概念を表すか、docstringの説明と実装の意味が一致するか、必要な説明が十分かは
+レビューで確認する。doctestは利用例の検証であり、異常系・境界値のpytestを置き換えない。
 
 ## エラーの説明
 
 エラーメッセージには問題の値・条件、処理の文脈、修正方法を必要に応じて含める。
 例外を包み直すときは `raise ... from exc` で原因を保持する。
-秘密情報や個別取引をメッセージ・ログへ出さない。
+秘密情報や会話本文をメッセージ・ログへ出さない。
 
 ```python
 if count <= 0:

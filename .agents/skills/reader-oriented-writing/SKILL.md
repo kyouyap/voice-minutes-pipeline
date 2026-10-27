@@ -1,6 +1,6 @@
 ---
 name: reader-oriented-writing
-description: account_meでPR本文・PRレビューコメント・ドキュメントを作成、更新、レビューするときに必ず使う。設計書・計画・README・AGENTS.md・SKILL.mdも対象。読むだけ・要約だけ、Issue単体の作業、他プロジェクトでは必須適用しない。
+description: voice-minutes-pipelineでPR本文・PRレビューコメント・ドキュメントを作成、更新、レビューするときに必ず使う。設計書・計画・README・AGENTS.md・SKILL.mdも対象。読むだけ・要約だけ、Issue単体の作業、他プロジェクトでは必須適用しない。
 ---
 
 # 読みやすく、根拠の通った文章にする

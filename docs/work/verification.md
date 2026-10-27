@@ -8,7 +8,7 @@
 - `healthcheck --remote`の全項目が成功。専用ChatGPT認証、音声モデル、Notion tokenの取得と実data sourceのschemaを確認した。認証本文は記録していない。
 - 起動後も既存12件はdone、400成果物と旧memory 15表は不変、SQLiteの`quick_check`はokだった。新しい実録音の生成・Notion保存の一連処理と、認識・話者推定の精度評価は実施していない。
 
-起動時のコード・設定と確認結果の詳細は[切替手順](operations/minutes-cutover.md)を参照する。以下は起動前の実施履歴であり、現在の起動状態と実行先は本節を正本とする。
+起動時のコード・設定と確認結果の詳細は[切替手順](../operations/minutes-cutover.md)を参照する。以下は起動前の実施履歴であり、現在の起動状態と実行先は本節を正本とする。
 
 ---
 
@@ -21,7 +21,7 @@
 - 統合前に旧workerをcommit `8649d3f`の固定checkoutへ一時移設した。最終的にはPID 6872を停止し、launchdの登録解除とworkerロック解放を確認した。LaunchAgentのplistは下記の旧実行先を保持している。
 - 設定ファイル、既存400成果物、旧memory 15表の不変とSQLiteの`quick_check=ok`を確認した。元からの`docs/development/python_conventions.md`の編集は、未コミットのまま保持した。作成済みの退避と統合前のstashは残し、追加バックアップは行っていない。
 
-残存plistの旧実行先は`/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`。このcheckoutはplistから参照される間は削除しない。新方式を起動する場合は[切替手順](operations/minutes-cutover.md)でbinary・モデル・設定と実行先を揃える。mainに統合しただけで新方式を起動したとは扱わない。
+残存plistの旧実行先は`/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`。このcheckoutはplistから参照される間は削除しない。新方式を起動する場合は[切替手順](../operations/minutes-cutover.md)でbinary・モデル・設定と実行先を揃える。mainに統合しただけで新方式を起動したとは扱わない。
 
 変更版Minutesのarchiveとbuild sidecarは主checkoutの`.runtime/minutes-final-fix.tar.gz`と隣接ファイルへ保全した。Rust patchとbinary identityは次節の検証済み値から変更していない。
 
@@ -42,7 +42,7 @@ Pythonはpytest **209 passed**、unittest **77 tests / OK**、Ruff成功、stric
 
 隔離した一時HOMEへ実installerで導入し、version/process help/get help、ABI 2と必要10シンボル、既存VMP/native設定・選択モデル・専用/通常認証・公式binaryのsentinel不変、LaunchAgent未作成を確認した。新binaryの実`get --json`でsource省略・標準coverage付きの架空Markdownを読み、`NotionPublishing`とFakeNotionで公開完了・保存snapshot不変を確認した。認識・生成の実行や実外部送信ではない。
 
-切替のbinaryパスとarchiveは[切替手順](operations/minutes-cutover.md)を参照する。以下は初回実装時点の検証記録であり、最終レビュー修正後のnative identityと検証件数は本節を正本とする。
+切替のbinaryパスとarchiveは[切替手順](../operations/minutes-cutover.md)を参照する。以下は初回実装時点の検証記録であり、最終レビュー修正後のnative identityと検証件数は本節を正本とする。
 
 ---
 
@@ -76,7 +76,7 @@ Make/CI・設計判断索引・成果物横断検証文書の不在は既存chec
 
 ## 稼働へ反映する前に
 
-変更版binary・設定差分・モデル準備・単一worker停止後のbackup・未完了引継ぎ・起動確認・現在の公開状態を保つrollbackは[Minutes切替手順](operations/minutes-cutover.md)にまとめた。ファイルの存在、合成の全文一致、ローカルbuildは認識・話者推定・実発言保持の精度を証明しない。
+変更版binary・設定差分・モデル準備・単一worker停止後のbackup・未完了引継ぎ・起動確認・現在の公開状態を保つrollbackは[Minutes切替手順](../operations/minutes-cutover.md)にまとめた。ファイルの存在、合成の全文一致、ローカルbuildは認識・話者推定・実発言保持の精度を証明しない。
 
 以下は切替前の旧構成の過去の実施記録であり、本版の稼働結果ではない。
 
@@ -229,7 +229,7 @@ Notion接続確認：[テストページ](https://app.notion.com/p/402d2916bbfe8
 | 配布用wheelビルド | 本番用editableパッケージのuv導入は成功。独立した配布用wheelの生成は未検証 |
 | iPhone完了通知 | 初期版では実装していない。Notionで結果を閲覧 |
 
-**完成条件は未達です。** [初期設定](setup.md) と [iPhone設定](iphone.md) を実施して実E2Eを通すまでは、日常利用の2操作・無人運用が確認できたとは扱いません。
+**完成条件は未達です。** [初期設定](archives/2026-10-23-initial-setup.md) と [iPhone設定](../operations/iphone.md) を実施して実E2Eを通すまでは、日常利用の2操作・無人運用が確認できたとは扱いません。
 
 ## 2026-10-23 サービス再起動の修正
 

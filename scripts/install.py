@@ -377,7 +377,7 @@ def main():
             auth.chmod(0o600)
     if not auth.exists():
         print(
-            "専用のChatGPT認証が必要です。docs/setup.mdのCodexログイン手順を実行してください。"
+            "専用のChatGPT認証が必要です。docs/operations/setup.mdのCodexログイン手順を実行してください。"
         )
     # Config is isolated from an existing Minutes installation.
     env = {
@@ -407,7 +407,7 @@ def main():
         )
         subprocess.run(["/bin/launchctl", "bootstrap", domain, str(launch)], check=True)
     print(
-        "Installed. Run set-token, confirm ChatGPT training opt-out, then enable-cloud. See docs/setup.md."
+        "Installed. Run set-token, confirm ChatGPT training opt-out, then enable-cloud. See docs/operations/setup.md."
     )
 
 

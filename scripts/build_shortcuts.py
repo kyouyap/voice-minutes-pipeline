@@ -164,7 +164,7 @@ def main():
             )
             if r.returncode:
                 print(
-                    "Signing unavailable; use docs/iphone.md to create/import and verify locally."
+                    "署名できませんでした。旧方式の設定記録は docs/work/archives/2026-10-24-iphone-shortcuts.md を確認してください。"
                 )
             else:
                 print("Signed, but device execution remains unverified:", target)

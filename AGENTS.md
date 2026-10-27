@@ -21,14 +21,8 @@ iPhoneの録音を取り込み、Minutesで議事録を生成してNotionへ保�
 - 新しいコードの前に既存の実装とテストを確認し、変更対象に対応する正本と native tool を選んで必要な検証を実行する。
 - Python を変更したときは Ruff、mypy、pytest を実行する。配置・依存を変更したときはアーキテクチャテストも実行する。
 - 型の検査範囲と実行方法は [Python共通規約](docs/development/python_conventions.md#型ヒントと検査範囲) に従う。
-- 認証情報、Webhook secretは形式を問わず Git、コンテナイメージ、ログ、fixture、標準出力へ持ち込まない。家計データも同様とし、検証目的、対象Issue、許可・禁止項目、保持条件を明記した`notebook/**/*.ipynb`だけは最小項目の例外にできる。実取引をJSON/JSONL/CSV/Parquet、fixture、通常ログ、標準出力へ追跡記録しない。
-- [#248](https://github.com/kyouyap/account_me/issues/248)の任意Jev履歴だけは、本人が明示した専用Langfuse Cloud・専用GCS保存先・明示起動したローカル復元先への限定保存を許可する。許可schema、本人のみの初期アクセス、保持・削除と連携廃止時の撤去条件は[承認済み設計](docs/work/specs/2026-10-07-issue-248-langfuse-dual-write-design.md#3-分類履歴と運用記録)を読む。通常ログ・Git・fixture・stdout/stderr・CI成果物への保存は許可しない。Notebookの例外は維持する。
-- 実データを保持できるのは`notebook/jev_shadow_evaluation.ipynb`だけである。目的は[Jev読取専用評価](https://github.com/kyouyap/account_me/issues/135)に限定する。
-  許可項目は摘要、金額、対象月、分類結果・確率差、利用者評価と妥当カテゴリだけとする。
-  日付、取引ID・case ID、金融機関、既存メモ、credentialは含めない。
-  保持は[通常カテゴリ補完への導入判断](https://github.com/kyouyap/account_me/issues/136)までとし、継続が不要なら削除する。
-  このNotebook以外の追跡Notebookはexecution countを`null`、outputを空に保つ。
-- 実データを含み得るNotebookをwheel、source distribution、Docker image、Cloud Run成果物へ含めない。`bin/verify_jev_shadow_notebook.py`を実行してGit追跡前に境界を確認する。
+- 認証情報、実音声、文字起こし・議事録の本文、話者の由来情報をGit、fixture、通常ログ、stdout/stderr、CI成果物へ含めない。実データの保存先と送信範囲は[README](README.md#プライバシーと運用)と[アーキテクチャ](docs/project/architecture.md)に従う。
+- 通常の検証は架空の会話・音声、代替Minutes、FakeNotion、一時領域を使う。実録音の再処理、Notionへの試験投稿、常駐workerの停止・切替は通常の検証に含めず、その操作への利用者の承認を確認する。
 - 新規・変更する関数、テスト、fixture は英語 ASCII `snake_case`、説明は日本語の Google Style docstring と Given / When / Then に従う。無関係な一括移行はしない。
 
 ## 文書追加規則
@@ -45,7 +39,7 @@ iPhoneの録音を取り込み、Minutesで議事録を生成してNotionへ保�
 
 ## エージェント役割分担
 
-- Ponytailプラグインは実装判断の補助に限定し、ルート・配下の`AGENTS.md`と指定正本を優先する。コード削減を理由に安全対策・validation・error handling・必須検証を省略せず、日本語の説明規約も維持する。導入・無効化・更新は[開発手順](README.md#codexのponytail)を参照する。
+- Ponytailプラグインは実装判断の補助に限定し、ルート・配下の`AGENTS.md`と指定正本を優先する。コード削減を理由に安全対策・validation・error handling・必須検証を省略せず、日本語の説明規約も維持する。リポジトリ設定の正本は`.codex/config.toml`とする。
 
 - 親は要件整理・設計・計画、統合と最終検証を担当する。既存実装の探索は `explorer`、実装とTDDは `implementer`、仕様・コード品質のレビューは `reviewer` が担当する。`explorer` と `reviewer` は read-only とし、担当者は変更範囲と検証結果を共有する。
 - SDD は `sdd_implementer`、`sdd_reviewer`、`sdd_final_reviewer` を使い、最終レビューを分離する。

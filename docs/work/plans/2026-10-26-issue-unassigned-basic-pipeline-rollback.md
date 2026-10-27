@@ -64,4 +64,4 @@
 
 ## 実施結果
 
-2026-10-26に主チェックアウトへ反映し、既存サービスを再開した。最終pytest108件・23subtests、Ruff、mypy成功。単一workerとheartbeat更新、既存400ファイル・旧15表の不変、12件done、Notion接続と既存ページ再取得を確認した。新たなiPhone実録音からのE2Eは未実施。[検証記録](../../verification.md)を参照。
+2026-10-26に主チェックアウトへ反映し、既存サービスを再開した。最終pytest108件・23subtests、Ruff、mypy成功。単一workerとheartbeat更新、既存400ファイル・旧15表の不変、12件done、Notion接続と既存ページ再取得を確認した。新たなiPhone実録音からのE2Eは未実施。[検証記録](../verification.md)を参照。

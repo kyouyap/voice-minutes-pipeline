@@ -1,6 +1,6 @@
 # iPhoneで確認し、訂正をまとめて反映する Implementation Plan
 
-> **状態: 廃止（2026-10-26）**。利用者の承認により、確認・訂正・学習・訂正後の再生成を運用から外します。本書は過去の設計記録です。現行の戻し先は[基本パイプラインへの復帰](../../work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
+> **状態: 廃止（2026-10-26）**。利用者の承認により、確認・訂正・学習・訂正後の再生成を運用から外します。本書は過去の設計記録です。現行の戻し先は[基本パイプラインへの復帰](../specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -12,9 +12,9 @@
 
 **Spec:** 以下3文書は2026-10-26に利用者が「全体合意」と回答済み。反映の時機は最新のまとめて反映設計を優先する。
 
-- [まとめて反映](../specs/2026-10-26-batched-review-design.md)
-- [iPhoneの操作・辞書・声](../specs/2026-10-26-iphone-review-workflow-design.md)
-- [Minutes再利用・旧Notion確認処理の退役](../specs/2026-10-26-minutes-native-review-design.md)
+- [まとめて反映](../specs/2026-10-26-issue-unassigned-batched-review-design.md)
+- [iPhoneの操作・辞書・声](../specs/2026-10-26-issue-unassigned-iphone-review-workflow-design.md)
+- [Minutes再利用・旧Notion確認処理の退役](../specs/2026-10-26-issue-unassigned-minutes-native-review-design.md)
 
 ## Global Constraints
 

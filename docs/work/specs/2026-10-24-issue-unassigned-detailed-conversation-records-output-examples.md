@@ -1,6 +1,8 @@
 # 詳細な会話記録の出力例
 
-[設計書に戻る](2026-10-24-detailed-conversation-records-design.md#完成するnotionページの出力形式)
+状態: **生成方式・話者ルールは置き換え済み**。現行の[アーキテクチャ](../../project/architecture.md)と[業務フロー](../../project/business_flow.md)を優先する。旧成果物の読取り・公開再開に必要な契約は互換処理として保持する。以下は当時の作業記録。
+
+[設計書に戻る](2026-10-24-issue-unassigned-detailed-conversation-records-design.md#完成するnotionページの出力形式)
 
 以下は、架空の短い会話を最後まで整理したNotionページの完成表示例。実録音の内容や実装済みの生成結果ではない。人間が振り返るための本文として、話題の見出しと会話を自然に読み進められる形にする。
 

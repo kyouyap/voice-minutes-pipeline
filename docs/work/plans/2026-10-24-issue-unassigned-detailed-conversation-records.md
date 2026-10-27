@@ -1,5 +1,7 @@
 # Detailed Conversation Records Implementation Plan
 
+状態: **生成方式・話者ルールは置き換え済み**。現行の[アーキテクチャ](../../project/architecture.md)と[業務フロー](../../project/business_flow.md)を優先する。旧成果物の読取り・公開再開に必要な契約は互換処理として保持する。以下は当時の作業記録。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 全カテゴリで詳細な会話を残し、人間が読みやすいまとめと会話本文をNotionへ安全に保存する。

@@ -130,7 +130,7 @@ def service(action: str) -> int:
         plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
         if not plist.is_file():
             print(
-                "LaunchAgentのplistがありません。docs/setup.mdの導入手順を確認してください。",
+                "LaunchAgentのplistがありません。docs/operations/setup.mdの導入手順を確認してください。",
                 file=sys.stderr,
             )
             return 1

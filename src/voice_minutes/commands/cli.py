@@ -131,7 +131,7 @@ def entry() -> int:
         print(
             "operation_failed:"
             + type(error).__name__
-            + " — docs/operations.mdを確認してください。",
+            + " — docs/operations/README.mdを確認してください。",
             file=sys.stderr,
         )
         return 1

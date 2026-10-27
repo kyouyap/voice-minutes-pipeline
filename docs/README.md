@@ -1,26 +1,34 @@
 # 文書一覧
 
-プロジェクトの変更設計は`docs/project/`の正本を参照する。以下のMinutes中心の構成は**隔離worktreeで実装・合成検証済み、稼働未切替**であり、現在稼働している構成とは区別する。
+利用・導入は[README](../README.md)、変更作業は[共通指示](../AGENTS.md)から入る。現行の仕様・手順と、過去の判断・検証記録を用途で分ける。稼働反映の確認範囲は[検証記録](work/verification.md)を参照する。
 
-| 正本 | 参照する内容 |
+## 仕様と設計判断
+
+| 正本 | 読むとき |
 | --- | --- |
-| [実装規約](../src/AGENTS.md) | 合意したソース配置・責務・依存方向・状態管理と失敗処理の責任 |
-| [コードアーキテクチャ](project/architecture.md) | 責務分担、再利用・カスタム調整の境界、設計判断 |
-| [処理シーケンス](project/sequence.md) | 呼び出し順序、保存・再開、失敗時の処理 |
-| [業務フローと完成する議事録](project/business_flow.md) | 利用者の操作、詳細記録と話者表示の要件 |
+| [業務フロー](project/business_flow.md) | 利用者の操作、議事録に残す内容、話者表示を変更する |
+| [アーキテクチャ](project/architecture.md) | システムの責務、Minutesとの境界、保存・切替方針を確認する |
+| [処理シーケンス](project/sequence.md) | 呼出順序、保存・再開、失敗時の動作を確認する |
+| [設計判断の索引](project/decisions/README.md) | 採用理由、過去の案との違い、判断を変える手順を確認する |
+| [実装規約](../src/AGENTS.md) | ソース配置、責務、依存方向を変更する |
 
-## 現在の利用と運用
+## 開発と検証
 
-- [README](../README.md): 本版の導入条件・実行の入口。
-- [Minutes切替手順](operations/minutes-cutover.md): 新規導入も変更版binary・設定・モデルを準備してから起動。
-- [初期設定](setup.md): 切替前の環境準備の記録。[iPhone設定](iphone.md): 入力設定。
-- [運用手順](operations.md): 障害復旧・バックアップ。
-- [検証記録](verification.md): 実施した検証とその範囲。
+| 正本 | 読むとき |
+| --- | --- |
+| [Python共通規約](development/python_conventions.md) | Pythonの命名、公開契約、型、説明を作成・レビューする |
+| [検証戦略](development/testing_strategy.md) | 変更に対応する検査と、ローカル・CI・実機確認の範囲を選ぶ |
+| [テスト規約](../tests/AGENTS.md) | テスト・fixtureを追加・変更する |
+| [スクリプト規約](../scripts/AGENTS.md) | 導入・ビルド・評価などの補助処理を変更する |
+| [コマンド出力の圧縮](development/rtk.md) | RTKのリポジトリ側の導入範囲を確認する |
 
-## 過去の判断と作業記録
+## 利用と運用
 
-- [作業記録索引](work/README.md): 設計・実装の状態と根拠。
-- [初期設計](design.md)・[詳細記録の設計](superpowers/specs/2026-10-24-detailed-conversation-records-design.md): 切替前の方式の成立経緯。Minutes中心化の判断は`docs/project/`を優先する。
-- [調査資料](research.md): 初期の技術調査。
+- [初回セットアップ](operations/setup.md): 環境準備、認証、送信許可、JPR入力と起動。
+- [Minutes導入・切替](operations/minutes-cutover.md): 本版のbinary、モデル、認証、設定の準備とrollback。
+- [iPhone設定](operations/iphone.md): 現行のJust Press Record入力。
+- [運用手順](operations/README.md): 状態確認、復旧、認証更新、バックアップ。
 
-正本の内容は作業用specへ複製せず、その作業で変更する正本を参照する。実装・運用反映を確認した際は、正本の状態表示と利用者向け手順を合わせて更新する。
+## 作業記録
+
+[作業記録索引](work/README.md)に設計・計画・調査・検証の状態、根拠、現行正本をまとめる。`work/`の過去の手順を現行手順として実行しない。文書の役割・配置・更新規則は[共通指示](../AGENTS.md#文書追加規則)を正本とする。

@@ -1,3 +1,7 @@
+# iPhone設定の旧記録（2026-10-24）
+
+状態: **置き換え済み**。現行の入力は[Just Press Record](../../operations/iphone.md)。以下は当時の操作・検証記録であり、Shortcutsやlocal-onlyを日常操作として案内しない。
+
 # iPhone 15の初回設定と検証
 
 ## 現行方式：Just Press Record

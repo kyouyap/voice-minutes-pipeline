@@ -1,12 +1,12 @@
 # iPhone → Minutes議事録 → Notion 会話ログ
 
-この版は **iPhone録音 → iCloud同期 → Macの変更版Minutesで議事録生成 → Notion保存・読み戻し** を実装しています。2026-10-27に新方式の常駐workerを起動し、実行先とheartbeatの継続を確認しました。新しい実録音からNotion保存までの一連の確認は未実施です。[検証記録](docs/verification.md)で実施範囲を確認できます。
+この版は **iPhone録音 → iCloud同期 → Macの変更版Minutesで議事録生成 → Notion保存・読み戻し** を実装しています。2026-10-27に新方式の常駐workerを起動し、実行先とheartbeatの継続を確認しました。新しい実録音からNotion保存までの一連の確認は未実施です。[検証記録](docs/work/verification.md)で実施範囲を確認できます。
 
 ## 導入と切替
 
-本版には逐語録を保持する変更版Minutesが必要です。通常installerの公式stock binaryのままでは生成を開始できません。新規導入も既存環境の切替も、[Minutes切替手順](docs/operations/minutes-cutover.md)に従い、ローカルarchive導入、`minutes_bin`の明示変更、認識・話者分離モデル、専用ChatGPT認証、Notion先を準備してから単一workerを起動してください。
+本版には逐語録を保持する変更版Minutesが必要です。通常installerの公式stock binaryのままでは生成を開始できません。新規導入は[初回セットアップ](docs/operations/setup.md)、既存環境は[Minutes切替手順](docs/operations/minutes-cutover.md)に従い、ローカルarchive導入、`minutes_bin`の明示変更、認識・話者分離モデル、専用ChatGPT認証、Notion先を準備してから単一workerを起動してください。
 
-日常操作はiPhoneのJust Press Recordで録音し、完成した議事録をNotionで読むことです。録音ごとの名前登録・確認回答・手動訂正は不要です。[iPhone設定](docs/iphone.md)は入力の案内です。
+日常操作はiPhoneのJust Press Recordで録音し、完成した議事録をNotionで読むことです。録音ごとの名前登録・確認回答・手動訂正は不要です。[iPhone設定](docs/operations/iphone.md)は入力の案内です。
 
 ## 処理と出力
 
@@ -46,7 +46,7 @@ Macの停止・スリープ・オフライン中は待機します。生成済�
 ./scripts/vmp healthcheck
 ```
 
-再試行・バックアップ・認証更新は[運用手順](docs/operations.md)、起動前の条件と戻し方は[切替手順](docs/operations/minutes-cutover.md)を参照してください。Notion先は既存のdatabase/data source設定を維持します。
+再試行・バックアップ・認証更新は[運用手順](docs/operations/README.md)、起動前の条件と戻し方は[切替手順](docs/operations/minutes-cutover.md)を参照してください。Notion先は既存のdatabase/data source設定を維持します。
 
 ## 開発・確認
 
@@ -54,11 +54,10 @@ Python 3.11以上、uvを使います。依存と設定の正本は`pyproject.to
 
 ```sh
 uv sync --locked
-uv run --locked python -m pytest tests
-uv run --locked python -m unittest discover -s tests -v
-uv run --locked ruff check src scripts tests
-uv run --locked mypy --strict src/voice_minutes
-uv build
+make check
+make build
 ```
 
-pytestは代替Minutes実プロセス・FakeNotion・架空音声を使う試験を含みます。unittest discoverはunittest形式の回帰だけを実行し、pytest形式の試験はpytestで実行します。実録音・実生成・実Notion書込み・サービス切替は別検証です。[文書一覧](docs/README.md)・[作業記録](docs/work/README.md)を参照してください。
+`make check`はRuff・mypy・pytest、Markdownのリンクと見出し参照、workflowとshellの構文を確認します。ローカルにはlycheeとactionlintも必要です。個別コマンド・検査対象・実機確認との境界は[検証戦略](docs/development/testing_strategy.md)を参照してください。
+
+[GitHub Actions](.github/workflows/checks.yml)はUbuntu / Python 3.11で同じ検査とビルドを実行する定義です。実行結果はGitHub側で確認します。pytestは代替Minutes実プロセス・FakeNotion・架空音声を使う試験を含みます。実録音・実生成・実Notion書込み・サービス切替は別検証です。[文書一覧](docs/README.md)・[作業記録](docs/work/README.md)から対象の正本を選んでください。

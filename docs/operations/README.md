@@ -1,6 +1,6 @@
 # 運用・障害対応
 
-以下は実際に実行しているリポジトリのディレクトリで実行します。新方式の導入・切替・rollbackは[Minutes切替手順](operations/minutes-cutover.md)を先に確認してください。2026-10-27に主checkoutのmainで新workerを起動済みです。実録音の一連処理は未確認で、起動時の確認範囲は[検証記録](verification.md)を参照してください。
+以下は実際に実行しているリポジトリのディレクトリで実行します。新方式の導入・切替・rollbackは[Minutes切替手順](minutes-cutover.md)を先に確認してください。2026-10-27に主checkoutのmainで新workerを起動済みです。実録音の一連処理は未確認で、起動時の確認範囲は[検証記録](../work/verification.md)を参照してください。
 
 2026-10-26の旧構成の実施記録では、常駐サービスは主チェックアウトの `~/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline/` を実行元としていました。現在の実行先は切替時に再確認します。LaunchAgentの`WorkingDirectory`と`ProgramArguments`が実際の実行元です。旧確認・訂正用worktreeからサービスを起動しないでください。
 
@@ -8,7 +8,7 @@
 
 2026-10-26の合意により、録音から議事録のNotion保存までを基本運用とします。旧Notion確認画面や試験用iPhoneショートカットへ入力しても、その回答・訂正は取り込みません。完成済みの議事録は訂正を理由に作り直しません。
 
-旧`[memory]`設定と`memory_*`表が残っていても、この版は確認・訂正ワーカーを持たず、その処理を再開しません。旧表や未反映の依頼は履歴として保持します。原音・文字起こし・議事録・Notionの既存ページは削除しません。[復帰設計](work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
+旧`[memory]`設定と`memory_*`表が残っていても、この版は確認・訂正ワーカーを持たず、その処理を再開しません。旧表や未反映の依頼は履歴として保持します。原音・文字起こし・議事録・Notionの既存ページは削除しません。[復帰設計](../work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)を参照してください。
 
 ## 状態確認
 
@@ -29,7 +29,7 @@
 
 `attempts`、`error_code`、`blocked`も確認できます。最大12回失敗すると、その録音を停止して他の録音を処理します。`publishing`は二重作成せず照合を継続します。
 
-`waiting_sources`は同期中・マーカー不足等の件数です。取り込み失敗時に原音のファイル名や内容をログに出さないため、どのファイルかはFinderで2ファイルの対応を確認します。
+`waiting_sources`は観測した未取り込みsourceの件数で、同期中・安定待ち・入力の検証待ちなどを含みます。原音のファイル名や内容はstatus・通常ログへ出しません。JPR入力ではFinderで日付フォルダ内の単一の`.m4a`を確認します。旧marker入力だけは音声と`.ready.json`の組を確認します。
 
 ## 再試行・再起動
 
@@ -63,7 +63,7 @@
 
 このMacではWhisper large-v3を選択しています。モデルの指定はApplication Support配下の `voice-minutes-pipeline/minutes-config.toml` の `[transcription].model`、重みの保存先は同じ節の `model_path` です。`healthcheck` の `speech_model_installed` は、選択中のモデルを確認します。
 
-設定を変えても、完成済みの文字起こしやNotionページは自動では変わりません。再作成する場合は元音声から別領域で認識し直し、以前のASR部分キャッシュを混ぜず、新しい記録を検証してから既存ページへ反映します。2026-10-24の2件については [検証記録](verification.md) を参照してください。
+設定を変えても、完成済みの文字起こしやNotionページは自動では変わりません。再作成する場合は元音声から別領域で認識し直し、以前のASR部分キャッシュを混ぜず、新しい記録を検証してから既存ページへ反映します。2026-10-24の2件については [検証記録](../work/verification.md) を参照してください。
 
 ## エラー別の対応
 
@@ -72,11 +72,10 @@
 | command_unavailable | Minutes/Codex/ffmpegの実行パスをconfig.tomlで確認 |
 | command_exit_* / command_timeout | モデル・認証・ネット・利用枠を確認。原因修正後retry |
 | resource_memory_pressure / resource_memory_status_unavailable | 空きメモリ不足、OSの圧迫、または状態取得失敗のためASRを待機。通常の失敗回数を増やさず300秒以上待ち、自動再試行する。既存設定の保護を無効にして強行しない |
-| minutes_invalid_json | Minutesのバージョンと `transcribe --json --language ja` の契約を確認 |
+| minutes_invalid_json | 設定済みの変更版Minutesによる`process`の出力と`get <meeting.md> --json`の契約を確認 |
 | invalid_audio / empty_transcript | 原音が再生可能か、途中保存や無音かを確認 |
-| codex_invalid_schema | 利用モデルとCLIを確認。再試行後も続く場合、原音と出力JSONをローカルで確認 |
-| record_invalid_part / record_invalid_summary / record_invalid_contract / record_invalid_reconciliation | 詳細の欠落・重複・参照不正・推測された名前や期限などを受理しなかった。原文と検証済みのチェックポイントを保持して再試行する。不正な生成結果は再利用せず作り直す |
-| record_source_mismatch | 新形式の記録が対象の文字起こしと一致しない。別の録音のJSONを流用せず、原文とキャッシュを確認する |
+| record_invalid_part / record_invalid_contract | 旧v2成果物を公開する互換経路で契約の不整合を検出。旧JSONを勝手に編集・再生成せず、バックアップと公開状態を確認する |
+| record_source_mismatch | 旧v2成果物の再公開時に、保存済み文字起こしと由来情報のハッシュが一致しない。別録音のJSONを流用せず、バックアップと公開状態を確認する |
 | notion_append_unconfirmed | 詳細追記の成否不明。未確認の追記を再送せず、Notionの内容とマニフェストの照合を継続する |
 | notion_content_mismatch / notion_manifest_changed / notion_manifest_invalid | 投稿先の内容や凍結した投稿計画が変わっている。自動上書き・削除・二重追記はしない。ローカルのマニフェストとNotionページを確認する |
 | notion_manifest_missing | 新形式の保存途中なのにマニフェストがない。既存ページを自動で引き継がず、バックアップを確認する |
@@ -89,13 +88,15 @@
 | worker_busy_stop_service_first | 先にservice stopを実行 |
 | ingest_pending type=OSError errno=11 | iCloudの未ダウンロードファイルをプロセスが読み出せない可能性。現行ワーカーは起動時にプロセス限定の材料化ポリシーをONにする。更新後は通常ターミナルでservice restartし、worker.logのicloud_materialization new=2を確認。Finderのminutes-inboxに「ダウンロード済みを保持」を設定することも推奨 |
 
-Codexログイン更新：
+## Codex認証の更新
+
+稼働中の認証を更新する場合は、先に`./scripts/vmp service stop`で停止する。初回セットアップでは停止・起動を行わず、次のログインだけを実行する。
 
 ```sh
-./scripts/vmp service stop
 CODEX_HOME="$HOME/Library/Application Support/voice-minutes-pipeline/codex" codex login
-./scripts/vmp service start
 ```
+
+稼働中の認証更新を終えたら`./scripts/vmp service start`で再開する。初回の起動は[セットアップの最終段階](setup.md#5-jpr入力へ切り替えて起動を確認する)まで待つ。
 
 トークンや認証JSON、実会話の全文をチャットやIssueへ貼り付けないでください。
 
@@ -134,7 +135,7 @@ Time MachineでApplication Support以下とリポジトリをバックアップ�
 
 保存先は**dataの外にある新規フォルダ**を指定します。原音・新旧成果物・投稿manifest、nativeのprivate状態、整合したSQLite、元/実効設定、必要template、使用binary・library・build sidecarとSHA-256一覧を保存します。modelsとCodex認証は含めません。Keychainもexportしません。LaunchAgentは切替時に別途退避します。
 
-復元確認・実パスの変更・モデル再取得・未完了ジョブの引継ぎは[切替手順](operations/minutes-cutover.md)に従います。native snapshotやDB内の絶対参照は自動で書き換えません。切替後の公開状態を保持し、過去DBへ上書きして戻さないでください。
+復元確認・実パスの変更・モデル再取得・未完了ジョブの引継ぎは[切替手順](minutes-cutover.md)に従います。native snapshotやDB内の絶対参照は自動で書き換えません。切替後の公開状態を保持し、過去DBへ上書きして戻さないでください。
 
 ## ログ・保持
 
