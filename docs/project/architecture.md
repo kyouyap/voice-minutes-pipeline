@@ -85,7 +85,7 @@ Minutes v0.30.10の標準テンプレートは基本指示への追加に限ら�
 
 ### 実装の接続
 
-`RecordingPipeline`が取り込み・状態管理・Minutes生成・Notion公開を接続する。I/OはClient、公開の再送判断はNotion公開Componentへ置く。旧独自生成とプロンプトは実行経路から外し、旧v1/v2の読取り・表示・公開再開は保持した。配置と依存は[実装規約](../../src/AGENTS.md)、AST検査は`tests/test_architecture.py`を参照する。
+`RecordingPipeline`が取り込み・状態管理・Minutes生成・Notion公開を接続する。I/OはClient、公開の再送判断はNotion公開Componentへ置く。旧独自生成とプロンプトは実行経路から外し、旧v1/v2の読取り・表示・公開再開は保持した。配置と依存は[実装規約](../../src/AGENTS.md)、AST検査は`tests/architecture/test_architecture.py`を参照する。
 
 ### 既存データからの切替
 

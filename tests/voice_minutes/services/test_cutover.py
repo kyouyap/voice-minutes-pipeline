@@ -166,7 +166,7 @@ def test_saved_legacy_sqlite_job_uses_original_artifact(
     tmp_path, monkeypatch, version, stage
 ):
     """Given SQLiteと旧v1/v2成果物 / When 切替 / Then 元の成果物だけで完了する。"""
-    from test_legacy_publication import legacy_publication
+    from tests.voice_minutes.components.test_legacy_publication import legacy_publication
     from voice_minutes.clients.sqlite import State
     from voice_minutes.services.recording_pipeline import RecordingPipeline
 
@@ -199,8 +199,8 @@ def test_saved_legacy_sqlite_job_uses_original_artifact(
 def test_competing_artifacts_require_matching_manifest(tmp_path, monkeypatch):
     """Given 両形式の保存成果物 / When 選択 / Then manifest対応が必要になる。"""
     import json
-    from test_legacy_publication import legacy_publication
-    from test_minutes_client import native_minutes
+    from tests.voice_minutes.components.test_legacy_publication import legacy_publication
+    from tests.voice_minutes.clients.test_minutes_client import native_minutes
     from voice_minutes.models.job import Uncertain
 
     component, recording, legacy, _, _ = legacy_publication(tmp_path, monkeypatch)
@@ -215,7 +215,7 @@ def test_competing_artifacts_require_matching_manifest(tmp_path, monkeypatch):
 
 def test_stop_after_publication_reconciles_persisted_checkpoint(tmp_path, monkeypatch):
     """Given 公開完了直後の停止 / When worker再起動 / Then 再送せず照合する。"""
-    from test_legacy_publication import legacy_publication
+    from tests.voice_minutes.components.test_legacy_publication import legacy_publication
     from voice_minutes.clients.sqlite import State
     from voice_minutes.services.recording_pipeline import RecordingPipeline
 

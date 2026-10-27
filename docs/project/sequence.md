@@ -59,4 +59,4 @@ Notionへの投稿開始後は、生成結果と保存予定の内容を固定�
 
 ## 動作確認の境界
 
-`tests/test_process_flow.py`でJPR相当到着から代替Minutes実プロセス・FakeNotion応答断後の再開まで、生成一回・一ページ・原順全文を確認した。旧互換と送信禁止は`tests/test_cutover.py`等で検証した。形式や状態遷移の確認と、発言内容・話者推定の精度評価は分け、後者は今回実施しない。
+`tests/voice_minutes/services/test_process_flow.py`でJPR相当到着から代替Minutes実プロセス・FakeNotion応答断後の再開まで、生成一回・一ページ・原順全文を確認した。旧互換と送信禁止は`tests/voice_minutes/services/test_cutover.py`等で検証した。形式や状態遷移の確認と、発言内容・話者推定の精度評価は分け、後者は今回実施しない。

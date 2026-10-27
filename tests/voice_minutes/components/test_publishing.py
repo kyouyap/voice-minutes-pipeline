@@ -8,7 +8,7 @@ import urllib.parse
 from pathlib import Path
 from unittest.mock import patch
 
-from test_records import record_fixture
+from tests.voice_minutes.components.test_records import record_fixture
 from voice_minutes.clients.notion import NotionClient as HTTPClient
 from voice_minutes.components.notion_publishing import (
     find_page,
