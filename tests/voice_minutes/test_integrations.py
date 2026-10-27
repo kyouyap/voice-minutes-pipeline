@@ -17,7 +17,7 @@ from voice_minutes.integrations import (
 from voice_minutes.pipeline import Config, Retryable, Uncertain
 from voice_minutes.components.notion_publishing import find_page
 from voice_minutes.components.legacy_records import page_payload
-from test_pipeline import summary
+from tests.voice_minutes.services.test_pipeline import summary
 
 
 class IntegrationTests(unittest.TestCase):

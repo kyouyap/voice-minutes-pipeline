@@ -6,7 +6,7 @@ from pathlib import Path
 
 def test_all_layers_follow_approved_dependencies():
     """Given 全src / When import解析 / Then 承認した下位層だけに依存する。"""
-    root = Path(__file__).resolve().parents[1] / "src/voice_minutes"
+    root = Path(__file__).resolve().parents[2] / "src/voice_minutes"
     allowed = {
         "commands": {"services", "models", "config"},
         "services": {"components", "models"},
@@ -37,7 +37,7 @@ def test_all_layers_follow_approved_dependencies():
 
 def test_service_passes_references_without_opening_files_or_connections():
     """Given Service / When AST解析 / Then SQL・ファイル操作を持たない。"""
-    root = Path(__file__).resolve().parents[1] / "src/voice_minutes/services"
+    root = Path(__file__).resolve().parents[2] / "src/voice_minutes/services"
     for path in root.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Import):
@@ -91,7 +91,7 @@ def component_dependencies(source):
 
 def test_components_only_share_operations_with_same_purpose():
     """Given Component全体 / When import解析 / Then 別工程の操作へ依存しない。"""
-    root = Path(__file__).resolve().parents[1] / "src/voice_minutes/components"
+    root = Path(__file__).resolve().parents[2] / "src/voice_minutes/components"
     publishing = {"notion_publishing", "notion_rendering", "legacy_records"}
     for path in root.glob("*.py"):
         allowed = publishing if path.stem in publishing else {path.stem}

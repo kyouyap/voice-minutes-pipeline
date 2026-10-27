@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from test_minutes_client import native_minutes, prepare_client
+from tests.voice_minutes.clients.test_minutes_client import native_minutes, prepare_client
 
 
 def process_component(tmp_path, monkeypatch, value=None):

@@ -22,7 +22,7 @@ def test_clean_wheel_runs_outside_checkout(tmp_path):
     import os
     import subprocess
 
-    repository = Path(__file__).resolve().parents[1]
+    repository = Path(__file__).resolve().parents[2]
     import shutil
 
     uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
@@ -81,7 +81,7 @@ def test_new_layers_depend_only_on_lower_layers():
     """Given 新しい層、When import解析、Then 上位層や旧pipelineへ逆依存しない。"""
     import ast
 
-    root = Path(__file__).resolve().parents[1] / "src/voice_minutes"
+    root = Path(__file__).resolve().parents[2] / "src/voice_minutes"
     forbidden = {
         "models": {
             "config",

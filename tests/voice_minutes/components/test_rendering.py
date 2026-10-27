@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from test_records import record_fixture
+from tests.voice_minutes.components.test_records import record_fixture
 from voice_minutes.integrations import page_payload
 from voice_minutes.rendering import record_blocks
 

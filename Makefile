@@ -19,7 +19,7 @@ test:
 	uv run --locked python -m pytest tests
 
 architecture:
-	uv run --locked python -m pytest tests/test_architecture.py
+	uv run --locked python -m pytest tests/architecture/test_architecture.py
 
 build:
 	uv build

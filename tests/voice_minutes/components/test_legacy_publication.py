@@ -3,9 +3,9 @@
 import copy
 import json
 
-from test_minutes_rendering import publication
-from test_pipeline import summary
-from test_records import record_fixture
+from tests.voice_minutes.components.test_minutes_rendering import publication
+from tests.voice_minutes.services.test_pipeline import summary
+from tests.voice_minutes.components.test_records import record_fixture
 from voice_minutes.models.minutes import ArtifactRef
 
 
@@ -34,7 +34,7 @@ def legacy_publication(tmp_path, monkeypatch, *, version=2):
 def test_legacy_manifest_keeps_original_fingerprint(tmp_path, monkeypatch):
     """Given 旧v2manifest、When 新Component再開、Then 元日時と操作識別子を維持する。"""
     from dataclasses import replace
-    from test_publishing import NotionClient
+    from tests.voice_minutes.components.test_publishing import NotionClient
 
     component, recording, artifact, fake, value = legacy_publication(
         tmp_path, monkeypatch
@@ -59,7 +59,7 @@ def test_legacy_manifest_keeps_original_fingerprint(tmp_path, monkeypatch):
 
 def test_v1_existing_page_is_verified_before_completion(tmp_path, monkeypatch):
     """Given 旧v1既存page、When 未完了から再開、Then 旧表示を照合する。"""
-    from test_publishing import NotionClient
+    from tests.voice_minutes.components.test_publishing import NotionClient
 
     component, recording, artifact, fake, value = legacy_publication(
         tmp_path, monkeypatch, version=1
@@ -114,7 +114,7 @@ def test_existing_native_manifest_uses_frozen_plan_after_renderer_changes(
 
 def test_v1_unexpected_child_is_not_accepted_as_complete(tmp_path, monkeypatch):
     """Given 旧pageに予定外の子block、When 再開照合、Then 完了へ進めない。"""
-    from test_publishing import NotionClient
+    from tests.voice_minutes.components.test_publishing import NotionClient
     from voice_minutes.components.legacy_records import block
 
     component, recording, artifact, fake, value = legacy_publication(

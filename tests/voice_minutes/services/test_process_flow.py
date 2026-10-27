@@ -20,9 +20,9 @@ def test_minutes_process_restart_publishes_once(tmp_path, monkeypatch):
     import sys
     import time
 
-    from test_jpr import atom
-    from test_minutes_client import native_minutes
-    from test_publishing import FakeNotion
+    from tests.voice_minutes.services.test_jpr import atom
+    from tests.voice_minutes.clients.test_minutes_client import native_minutes
+    from tests.voice_minutes.components.test_publishing import FakeNotion
 
     cfg = ConfigValues(
         tmp_path / "inbox",
