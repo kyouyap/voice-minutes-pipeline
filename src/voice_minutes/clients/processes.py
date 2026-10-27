@@ -8,21 +8,101 @@ import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from threading import Lock
 
 from ..models.job import Permanent, Retryable
 from .resource_policy import MemoryPolicy
 
 ACTIVE_CHILD: subprocess.Popen[str] | None = None
+_RETIRE_LOCK = Lock()
+
+
+def _process_table(timeout: float) -> dict[int, tuple[int, str]]:
+    """引数や本文を取得せず、親子関係と停止状態だけを有限時間で読む。"""
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-axo", "pid=,ppid=,stat="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=timeout,
+            check=True,
+        )
+        return {
+            int(pid): (int(parent), state)
+            for pid, parent, state in (
+                line.split() for line in result.stdout.splitlines()
+            )
+        }
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def _retire_child(process: subprocess.Popen[str]) -> None:
+    """親を止めて所有する子孫を捕捉し、別groupも含めて終了する。
+
+    捕捉前に親が終了して別groupの子が親を失った場合は追跡できない。
+    停止を確認した親だけを辿り、所有関係が不明なPIDには触れない。
+    psで所有関係を取得できない場合も別groupの停止は保証せず、
+    自身のgroup終了と有限時間の後始末を優先する。
+    """
+    if not _RETIRE_LOCK.acquire(blocking=False):
+        return
+    stopped: list[int] = []
+    try:
+        if process.returncode is None:
+            try:
+                os.kill(process.pid, signal.SIGSTOP)
+            except (ProcessLookupError, PermissionError):
+                pass
+            else:
+                pending = {process.pid: os.getpid()}
+                deadline = time.monotonic() + 0.8
+                while pending and time.monotonic() < deadline:
+                    table = _process_table(min(0.2, deadline - time.monotonic()))
+                    if not table:
+                        break
+                    ready = {
+                        pid
+                        for pid, parent in pending.items()
+                        if pid in table
+                        and table[pid][0] == parent
+                        and table[pid][1].startswith(("T", "Z"))
+                    }
+                    pending = {
+                        pid: parent
+                        for pid, parent in pending.items()
+                        if pid in table and pid not in ready
+                    }
+                    for pid, (parent, _) in table.items():
+                        if parent in ready:
+                            try:
+                                os.kill(pid, signal.SIGSTOP)
+                            except (ProcessLookupError, PermissionError):
+                                continue
+                            stopped.append(pid)
+                            pending[pid] = parent
+    finally:
+        try:
+            for pid in reversed(stopped):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        finally:
+            _RETIRE_LOCK.release()
 
 
 def cancel_active_child() -> None:
     """現在の子プロセスとその子孫を停止する。"""
     process = ACTIVE_CHILD
     if process is not None:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _retire_child(process)
 
 
 def run_private(
@@ -92,11 +172,18 @@ def run_private(
         return stdout
     finally:
         try:
+            _retire_child(process)
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.communicate()
+                process.communicate(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                # 追跡できない子がpipeを保持していても元の終了理由を保つ。
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
+                try:
+                    process.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
             if ACTIVE_CHILD is process:
                 ACTIVE_CHILD = None
