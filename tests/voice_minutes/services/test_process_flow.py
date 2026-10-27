@@ -16,8 +16,12 @@ def test_worker_stop_delegates_to_owned_minutes_component(tmp_path):
     pipeline.processing.cancel.assert_called_once_with()
 
 
+@pytest.mark.parametrize("named", [False, True])
 def test_minutes_process_restart_publishes_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    named: bool,
 ) -> None:
     """Given JPR到着と追記成否不明 / When 再起動 / Then 一度の生成と一ページで全文を保存する。"""
     import logging
@@ -68,6 +72,20 @@ def test_minutes_process_restart_publishes_once(
         )
         + "\n\n> Agent input coverage: complete. 2/2 source chunks; 16001 transcript bytes and 0 user-note bytes. All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript.\n\n## Transcript\n[SPEAKER_00 00:00] 生の架空発言。\n"
     )
+    if named:
+        native["frontmatter"]["meeting_record"] = {
+            "format": "whole-named-v1",
+            "speakers": ["架空担当"],
+        }
+        native["body"] = (
+            native["body"]
+            .replace("- SPEAKER_00:", "- **架空担当**:")
+            .replace(
+                "All source chunks were processed in 3 model calls. Delivery coverage does not guarantee factual completeness; verify important claims against the transcript.",
+                "Whole input delivered in one model call; factual completeness is not guaranteed.",
+            )
+            .replace("complete. 2/2 source chunks;", "complete. 1/1 source chunks;")
+        )
     snapshot = tmp_path / "native.json"
     snapshot.write_text(json.dumps(native, ensure_ascii=False))
     executable = tmp_path / "minutes"
@@ -109,8 +127,9 @@ def test_minutes_process_restart_publishes_once(
     assert (cfg.data / f"audio/{job_id}.m4a").read_bytes() == arrival.read_bytes()
     assert (cfg.data / f"minutes_artifacts/{job_id}.minutes.json").is_file()
     published = fake.text(fake.pages[0]["id"])
-    actual = [text for text in published if text.startswith("話者1:")]
-    assert actual == [text.replace("SPEAKER_00:", "話者1:") for text in utterances]
+    label = "架空担当" if named else "話者1"
+    actual = [text for text in published if text.startswith(label + ":")]
+    assert actual == [text.replace("SPEAKER_00:", label + ":") for text in utterances]
     assert any(cursor > 0 for cursor in fake.read_cursors)
     assert any(fake.children[node] for node in fake.blocks)
     assert json.loads(manifest.read_text())["complete"]
@@ -147,3 +166,71 @@ class StateForRead:
     def __exit__(self, *args):
         """観測接続を閉じる。"""
         self.db.close()
+
+
+@pytest.mark.parametrize(
+    "reason,blocked_first",
+    [
+        ("meeting_input_limit_exceeded", 1),
+        ("meeting_notes_limit_exceeded", 1),
+        ("meeting_response_limit_exceeded", 1),
+        ("future_unknown_reason", 0),
+        ("summary_coverage_incomplete", 0),
+    ],
+)
+def test_structured_summary_failure_blocks_or_retries_without_publication(
+    tmp_path, monkeypatch, reason, blocked_first
+):
+    """Given 構造化失敗 / When 複数poll / Then 上限は即停止、他は回数上限まで待機し投稿しない。"""
+    import json
+    import time
+    from datetime import datetime, timezone
+
+    from tests.voice_minutes.clients.test_minutes_client import (
+        native_minutes,
+        prepare_client,
+    )
+    from tests.voice_minutes.components.test_publishing import FakeNotion
+    from voice_minutes.models.recording import Recording
+
+    _, cfg, calls, _, snapshot = prepare_client(tmp_path, monkeypatch)
+    cfg.cloud_enabled, cfg.max_attempts = True, 2
+    value = native_minutes()
+    value["frontmatter"].update(
+        status="transcript-only",
+        processing_warnings=[
+            {
+                "step": "summarize",
+                "reason": reason,
+                "message": "synthetic private details",
+            }
+        ],
+    )
+    snapshot.write_text(json.dumps(value))
+    recording = Recording("a" * 64, tmp_path / "audio.wav", datetime.now(timezone.utc))
+    pipeline = RecordingPipeline(cfg)
+    pipeline.tracking.register(recording)
+    monkeypatch.setattr(pipeline.intake, "scan", lambda now: [])
+    fake = FakeNotion()
+    pipeline.publishing.client._token = "synthetic"
+    pipeline.publishing.client.opener = fake
+    now = time.time()
+    pipeline.run_once(now=now)
+    job = pipeline.tracking.get_unfinished(recording.job_id)
+    assert (job.blocked, job.attempts) == (blocked_first, 1)
+    if blocked_first:
+        assert job.error_code == reason
+    first_calls = len(calls.read_text().splitlines())
+    pipeline.run_once(now=now + 10000)
+    assert not fake.requests
+    job = pipeline.tracking.get_unfinished(recording.job_id)
+    assert job.blocked == 1
+    assert job.attempts == (1 if blocked_first else 2)
+    second_calls = len(calls.read_text().splitlines())
+    assert (second_calls == first_calls) == bool(blocked_first)
+    pipeline.run_once(now=now + 20000)
+    assert len(calls.read_text().splitlines()) == second_calls
+    assert not fake.requests
+    assert not (
+        cfg.data / "minutes_artifacts" / (recording.job_id + ".minutes.json")
+    ).exists()

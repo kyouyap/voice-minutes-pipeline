@@ -352,3 +352,90 @@ def test_spoken_coverage_phrase_remains_in_transcript(tmp_path, monkeypatch):
     assert "佐藤: Agent input coverage: complete. と表示されました。" in fake.text(
         "page-1"
     )
+
+
+def test_whole_named_publication_keeps_names_bold_order_and_private_snapshot(
+    tmp_path, monkeypatch
+):
+    """Given 新形式と矛盾する旧対応 / When 公開と再開 / Then 名前・階層・同一ページを保つ。"""
+    from tests.voice_minutes.components.test_minutes_processing import (
+        whole_named_minutes,
+    )
+
+    value = whole_named_minutes()
+    value["frontmatter"].update(
+        attendees=["旧確認名"],
+        speaker_map=[{"speaker_label": "架空担当", "name": "別の旧確認名"}],
+        processing_warnings=[
+            {"step": "attribution", "reason": "diarization_collapsed"}
+        ],
+        status="degraded",
+    )
+    original = copy.deepcopy(value)
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    fake.fail_after_append = True
+    assert component.publish(recording, artifact).status == "reconcile"
+    assert component.publish(recording, artifact, resume=True).status == "complete"
+    assert len(fake.pages) == 1
+    text = fake.text("page-1")
+    assert text == [
+        "決定事項",
+        "延期する。",
+        "TODO",
+        "架空担当: 試験する（期限: 未定）",
+        "議事メモ",
+        "公開日",
+        "架空担当: 延期しましょう。",
+        "同僚: 了解です。",
+        "架空担当: 試験します。",
+    ]
+    assert fake.pages[0]["properties"]["参加者"]["multi_select"] == [
+        {"name": "架空担当"},
+        {"name": "同僚"},
+    ]
+    utterances = [
+        n
+        for n in fake.blocks.values()
+        if n[n["type"]]["rich_text"]
+        and n[n["type"]]["rich_text"][0]["text"]["content"] in {"架空担当", "同僚"}
+    ]
+    assert len(utterances) == 3
+    assert all(n[n["type"]]["rich_text"][0]["annotations"]["bold"] for n in utterances)
+    first = utterances[0]
+    assert len(fake.children[first["id"]]) == 1
+    assert len(fake.children[fake.children[first["id"]][0]]) == 1
+    assert json.loads(artifact.path.read_text()) == original
+
+
+def test_whole_named_empty_decisions_and_todos_have_absence_text(tmp_path, monkeypatch):
+    """Given 該当事項なし / When 表示 / Then 各欄の不在とTODOなしを表示する。"""
+    from tests.voice_minutes.components.test_minutes_processing import (
+        whole_named_minutes,
+    )
+
+    value = whole_named_minutes()
+    value["body"] = (
+        value["body"]
+        .replace("## Decisions\n- 延期する。\n", "")
+        .replace("## Action Items\n- [ ] 架空担当: 試験する（期限: 未定）\n", "")
+    )
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    assert component.publish(recording, artifact).status == "complete"
+    assert fake.text("page-1").count("文字起こし上、明示された事項なし") == 2
+    assert not fake.pages[0]["properties"]["ToDo有無"]["checkbox"]
+
+
+def test_whole_named_native_coverage_footer_stays_private(tmp_path, monkeypatch):
+    """Given nativeの全文一括coverage末尾 / When 保存と表示 / Then 議事メモを受け入れ注記は公開しない。"""
+    from tests.voice_minutes.components.test_minutes_processing import (
+        whole_named_minutes,
+    )
+
+    value = whole_named_minutes()
+    footer = "> Agent input coverage: complete. 1/1 source chunks; 1024 transcript bytes and 0 user-note bytes. Whole input delivered in one model call; factual completeness is not guaranteed."
+    value["body"] = value["body"].replace("## Transcript", footer + "\n\n## Transcript")
+    component, recording, artifact, fake = publication(tmp_path, monkeypatch, value)
+    original = artifact.path.read_bytes()
+    assert component.publish(recording, artifact).status == "complete"
+    assert "Agent input coverage" not in "\n".join(fake.text("page-1"))
+    assert artifact.path.read_bytes() == original

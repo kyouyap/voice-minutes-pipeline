@@ -1,11 +1,12 @@
 ---
 name: 会話記録のプロンプト実験
 slug: meeting-record-experiment
-version: "0.2.0"
+version: "0.2.1"
 description: 保存済みの話者付き文字起こしから読みやすい議事録を試作する
 language: ja
 additional_instructions: |
   MEETING_RECORD_V1
+  MEETING_RECORD_WHOLE_NAMED_V1
 
   # 会話の文字起こしから議事録を作成する
 

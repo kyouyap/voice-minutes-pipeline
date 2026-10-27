@@ -11,7 +11,12 @@ from markdown_it.token import Token
 from ..models.job import GenerationPending
 from ..models.recording import Recording
 from .legacy_records import block, rich
-from ..models.minutes_validation import validate_minutes
+from ..models.minutes_validation import (
+    is_coverage_footer,
+    minutes_sections,
+    named_item,
+    validate_minutes,
+)
 
 HEADINGS = {
     "Summary": "概要",
@@ -92,39 +97,6 @@ def inline_text(token: Token) -> str:
     return result
 
 
-def _is_coverage_footer(tokens: list[Token], index: int) -> bool:
-    """raw Transcript直前の標準coverage注記だけを表示対象から識別する。"""
-    candidate = tokens[index : index + 8]
-    if len(candidate) != 8 or [token.type for token in candidate] != [
-        "blockquote_open",
-        "paragraph_open",
-        "inline",
-        "paragraph_close",
-        "blockquote_close",
-        "heading_open",
-        "inline",
-        "heading_close",
-    ]:
-        return False
-    if (
-        candidate[0].level != 0
-        or candidate[5].level != 0
-        or candidate[5].tag != "h2"
-        or candidate[6].content != "Transcript"
-    ):
-        return False
-    message = " ".join(inline_text(candidate[2]).split())
-    match = re.fullmatch(
-        r"Agent input coverage: complete\. ([0-9]+)/([0-9]+) source chunks; "
-        r"[0-9]+ transcript bytes and [0-9]+ user-note bytes\. "
-        r"All source chunks were processed in [0-9]+ model calls\. "
-        r"Delivery coverage does not guarantee factual completeness; "
-        r"verify important claims against the transcript\.",
-        message,
-    )
-    return match is not None and match[1] == match[2]
-
-
 def render_minutes(
     value: dict[str, Any], recording: Recording, data_source_id: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -144,7 +116,14 @@ def render_minutes(
     validate_minutes(value)
     frontmatter = value["frontmatter"]
     body = value["body"]
-    speakers = SpeakerDisplay(frontmatter, body)
+    named = "meeting_record" in frontmatter
+    if named:
+        sections = minutes_sections(body)
+        body = "\n\n".join(
+            f"## {name}\n\n{sections.get(name) or '文字起こし上、明示された事項なし'}"
+            for name in ("Decisions", "Action Items", "Edited Transcript")
+        )
+    speakers = SpeakerDisplay({} if named else frontmatter, "" if named else body)
     tokens = MarkdownIt("commonmark").parse(body)
     roots: list[dict[str, Any]] = []
     lists: list[str] = []
@@ -166,7 +145,7 @@ def render_minutes(
     while index < len(tokens):
         token = tokens[index]
         kind = token.type
-        if kind == "blockquote_open" and _is_coverage_footer(tokens, index):
+        if kind == "blockquote_open" and is_coverage_footer(tokens, index):
             index += 5
             continue
         if kind == "heading_open":
@@ -182,7 +161,16 @@ def render_minutes(
                 level = int(token.tag[1:])
                 if level > 3:
                     raise GenerationPending("minutes_unsupported_markdown", delay=300)
-                append(block(f"heading_{level}", HEADINGS.get(heading, heading)))
+                label = (
+                    {"Action Items": "TODO", "Edited Transcript": "議事メモ"}.get(
+                        heading
+                    )
+                    if named
+                    else None
+                )
+                append(
+                    block(f"heading_{level}", label or HEADINGS.get(heading, heading))
+                )
             index += 3
             continue
         if section == "Transcript":
@@ -212,8 +200,9 @@ def render_minutes(
             checked = re.match(r"^\[([ xX])\] ", text)
             if checked:
                 text = text[4:]
-            text = speakers.text(text, identity_position=identity_position)
-            if section == "Action Items":
+            if not named:
+                text = speakers.text(text, identity_position=identity_position)
+            if section == "Action Items" and not named:
                 text = speakers.assignee(text)
             node_kind = lists[-1] if lists else "paragraph"
             if checked or (section == "Action Items" and lists):
@@ -227,6 +216,12 @@ def render_minutes(
                     else {}
                 ),
             )
+            if named and section == "Edited Transcript":
+                name, content = named_item(tokens[index + 1])
+                name_rich = rich(name)
+                for span in name_rich:
+                    span["annotations"] = {"bold": True}
+                node[node_kind]["rich_text"] = name_rich + rich(content)
             if items and items[-1] is not None:
                 # A second paragraph belongs to the current list item, not its parent.
                 current = items[-1]
@@ -238,18 +233,28 @@ def render_minutes(
                 append(node)
                 if items:
                     items[-1] = node
-            has_todos = has_todos or section == "Action Items"
+            has_todos = has_todos or (
+                section == "Action Items" and (bool(lists) or not named)
+            )
             index += 3
             continue
         else:
             raise GenerationPending("minutes_unsupported_markdown", delay=300)
         index += 1
-    attendees = frontmatter.get("attendees", [])
+    attendees = (
+        frontmatter["meeting_record"]["speakers"]
+        if named
+        else frontmatter.get("attendees", [])
+    )
     if not isinstance(attendees, list) or any(
         not isinstance(name, str) for name in attendees
     ):
         raise GenerationPending("minutes_invalid_attendees", delay=300)
-    names = list(dict.fromkeys(speakers.identity(name) for name in attendees))
+    names = (
+        list(attendees)
+        if named
+        else list(dict.fromkeys(speakers.identity(name) for name in attendees))
+    )
     if not names:
         names = list(
             dict.fromkeys(

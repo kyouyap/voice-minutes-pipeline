@@ -5,7 +5,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from tests.voice_minutes.clients.test_minutes_client import native_minutes, prepare_client
+from tests.voice_minutes.clients.test_minutes_client import (
+    native_minutes,
+    prepare_client,
+)
 
 
 def process_component(tmp_path, monkeypatch, value=None):
@@ -190,3 +193,119 @@ def test_optional_capture_source_is_preserved(tmp_path, monkeypatch, source):
     component, recording, _ = process_component(tmp_path, monkeypatch, value)
     artifact = component.process(recording)
     assert json.loads(artifact.path.read_text()) == value
+
+
+def whole_named_minutes():
+    """確認情報と異なる呼び名を持つ架空の新形式成果物を返す。"""
+    value = native_minutes()
+    value["frontmatter"]["meeting_record"] = {
+        "format": "whole-named-v1",
+        "speakers": ["架空担当", "同僚"],
+    }
+    value["body"] = """## Summary
+内部の概要。
+## Key Points
+- 内部の要点。
+## Decisions
+- 延期する。
+## Action Items
+- [ ] 架空担当: 試験する（期限: 未定）
+## Open Questions
+- 内部の未決。
+## Commitments
+- 内部の実施表明。
+## Edited Transcript
+### 公開日
+- **架空担当**: 延期しましょう。
+  - **同僚:** 了解です。
+    - 架空担当: 試験します。
+## Transcript
+[SPEAKER_00 00:00] 非公開の原文。
+"""
+    return value
+
+
+def test_whole_named_artifact_is_saved_without_promoting_names(tmp_path, monkeypatch):
+    """Given 新形式の名前 / When 受入と再利用 / Then native値を変更せずCLIを再実行しない。"""
+    value = whole_named_minutes()
+    component, recording, calls = process_component(tmp_path, monkeypatch, value)
+    first = component.process(recording)
+    count = len(calls.read_text().splitlines())
+    assert component.process(recording) == first
+    assert len(calls.read_text().splitlines()) == count
+    assert json.loads(first.path.read_text()) == value
+    assert "attendees" not in value["frontmatter"]
+    assert value["frontmatter"]["speaker_map"] == []
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        None,
+        {},
+        {"format": "future", "speakers": ["架空担当"]},
+        {"format": "whole-named-v1", "speakers": []},
+        {"format": "whole-named-v1", "speakers": ["架空担当", "架空担当"]},
+        {"format": "whole-named-v1", "speakers": [""]},
+        {"format": "whole-named-v1", "speakers": [3]},
+        {"format": "whole-named-v1", "speakers": ["**架空担当**"]},
+    ],
+)
+def test_whole_named_invalid_metadata_is_pending(metadata):
+    """Given 不正・未知の形式 / When 完成検査 / Then 旧形式へ戻さず保留する。"""
+    from voice_minutes.models.job import GenerationPending
+    from voice_minutes.models.minutes_validation import validate_minutes
+
+    value = native_minutes()
+    value["frontmatter"]["meeting_record"] = metadata
+    with pytest.raises(GenerationPending):
+        validate_minutes(value)
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        "- **未宣言**: 発言です。",
+        "話者なしの本文。",
+        "- 名前のない発言。",
+        "```\n- 架空担当: code内の偽発言\n```",
+        "- **架空担当**:",
+        "- **架空担当**: 発言\n\n  話者なしの継続段落。",
+        "- **架空担当**: 発言\n  - 同僚: 応答\n    - 架空担当: 再応答\n      - 同僚: 深すぎる。",
+    ],
+)
+def test_whole_named_every_utterance_requires_declared_speaker(edited):
+    """Given 未宣言・無話者・構造違反 / When 検査 / Then 欠落成功を拒否する。"""
+    from voice_minutes.models.job import GenerationPending
+    from voice_minutes.models.minutes_validation import validate_minutes
+
+    value = whole_named_minutes()
+    value["body"] = value["body"].split("## Edited Transcript")[0] + (
+        "## Edited Transcript\n"
+        + edited
+        + "\n## Transcript\n[SPEAKER_00 00:00] 原文。\n"
+    )
+    with pytest.raises(GenerationPending):
+        validate_minutes(value)
+
+
+@pytest.mark.parametrize("owner", ["未宣言", "担当者"])
+def test_whole_named_undeclared_todo_owner_is_pending(owner):
+    """Given 未宣言の担当名 / When TODO検査 / Then 固定語を担当として許可しない。"""
+    from voice_minutes.models.job import GenerationPending
+    from voice_minutes.models.minutes_validation import validate_minutes
+
+    value = whole_named_minutes()
+    value["body"] = value["body"].replace("架空担当: 試験する", owner + ": 試験する")
+    with pytest.raises(GenerationPending):
+        validate_minutes(value)
+
+
+def test_whole_named_undecided_todo_owner_is_accepted():
+    """Given 担当未定の引受け / When 完成検査 / Then 未定を人物一覧へ追加せず受け入れる。"""
+    from voice_minutes.models.minutes_validation import validate_minutes
+
+    value = whole_named_minutes()
+    value["body"] = value["body"].replace("架空担当: 試験する", "未定: 試験する")
+    validate_minutes(value)
+    assert value["frontmatter"]["meeting_record"]["speakers"] == ["架空担当", "同僚"]
