@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import math
+import time
 
 from ..clients.files import read_cached_json, save_json
 from ..clients.minutes import MinutesClient
+from ..clients.recordings import probe
+from ..models.job import Retryable
 from ..clients.processes import cancel_active_child
 from ..models.minutes_validation import validate_minutes as validate_minutes
 from ..models.minutes import ArtifactRef
@@ -43,10 +48,52 @@ class MinutesProcessing:
         )
         value = read_cached_json(path)
         if value is None:
-            meeting = self.client.process(recording.audio_path)
-            value = self.client.get(meeting)
-            validate_minutes(value)
-            save_json(path, value)
+            started = time.monotonic()
+            logging.info("phase=generation event=start id=%s", recording.job_id[:12])
+            outcome, reason = "failed", "internal_error"
+            seconds = self._log_audio(recording)
+            try:
+                meeting = self.client.process(recording.audio_path)
+                value = self.client.get(meeting)
+                validate_minutes(value)
+                save_json(path, value)
+                outcome, reason = "complete", "none"
+            except Retryable:
+                reason = "generation_pending"
+                raise
+            finally:
+                elapsed = time.monotonic() - started
+                logging.info(
+                    "phase=generation event=end elapsed_seconds=%.3f outcome=%s reason=%s id=%s rtf=%s",
+                    elapsed,
+                    outcome,
+                    reason,
+                    recording.job_id[:12],
+                    f"{elapsed / seconds:.3f}" if seconds else "unknown",
+                )
         else:
             validate_minutes(value)
+            logging.info(
+                "phase=generation event=reuse outcome=cached id=%s",
+                recording.job_id[:12],
+            )
         return ArtifactRef(recording.job_id, path, "minutes")
+
+    def _log_audio(self, recording: Recording) -> float | None:
+        """任意の音声時間とサイズを記録し、取得失敗は生成へ影響させない。"""
+        seconds = None
+        size = None
+        try:
+            size = recording.audio_path.stat().st_size
+            duration = probe(self.settings, recording.audio_path)
+            if math.isfinite(duration) and duration > 0:
+                seconds = duration
+        except Exception:
+            pass
+        logging.info(
+            "minutes_audio id=%s bytes=%s audio_seconds=%s",
+            recording.job_id[:12],
+            size if size is not None else "unknown",
+            seconds if seconds is not None else "unknown",
+        )
+        return seconds

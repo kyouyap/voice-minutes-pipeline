@@ -53,6 +53,9 @@ class RecordingPipeline:
             self.intake.refresh_privacy()
             if self.tracking.is_private(job):
                 continue
+            started = time.monotonic()
+            outcome, reason = "pending", "publish_deferred"
+            logging.info("phase=attempt event=start id=%s", job.id[:12])
             try:
                 audio = Path(job.audio)
                 if not audio.is_absolute():
@@ -70,6 +73,10 @@ class RecordingPipeline:
                     if job.stage == "publishing":
                         raise Uncertain("notion_artifact_missing", 300)
                     artifact = self.processing.process(recording)
+                else:
+                    logging.info(
+                        "phase=generation event=reuse outcome=cached id=%s", job.id[:12]
+                    )
                 resume = job.stage == "publishing"
                 if not resume:
                     job.stage, job.error_code = "summarized", None
@@ -83,13 +90,35 @@ class RecordingPipeline:
                     continue
                 job.stage = "publishing"
                 self.tracking.save(job)
-                result = self.publishing.publish(recording, artifact, resume=resume)
+                published = time.monotonic()
+                publish_outcome, publish_reason = "failed", "internal_error"
+                logging.info("phase=publish event=start id=%s", job.id[:12])
+                try:
+                    result = self.publishing.publish(recording, artifact, resume=resume)
+                    publish_outcome = (
+                        "complete" if result.status == "complete" else "pending"
+                    )
+                    publish_reason = (
+                        "none" if result.status == "complete" else "publish_pending"
+                    )
+                except Retryable:
+                    publish_reason = "publish_pending"
+                    raise
+                finally:
+                    logging.info(
+                        "phase=publish event=end elapsed_seconds=%.3f outcome=%s reason=%s id=%s",
+                        time.monotonic() - published,
+                        publish_outcome,
+                        publish_reason,
+                        job.id[:12],
+                    )
                 job.notion_id = result.page_id or job.notion_id
                 job.notion_url = result.page_url or job.notion_url
                 if result.status == "complete":
                     job.stage, job.attempts, job.error_code = "done", 0, None
                     job.next_attempt, job.blocked = 0, 0
                     self.tracking.save(job)
+                    outcome, reason = "complete", "none"
                 else:
                     if result.status == "waiting" and not resume:
                         job.stage = "summarized"
@@ -105,7 +134,23 @@ class RecordingPipeline:
                         result.retry_after_seconds,
                     )
             except Exception as error:
+                outcome = "pending" if isinstance(error, Uncertain) else "retry"
+                reason = (
+                    "publish_pending"
+                    if job.stage == "publishing" and isinstance(error, Retryable)
+                    else "processing_pending"
+                    if isinstance(error, Retryable)
+                    else "internal_error"
+                )
                 self._wait(job, error, now)
+            finally:
+                logging.info(
+                    "phase=attempt event=end elapsed_seconds=%.3f outcome=%s reason=%s id=%s",
+                    time.monotonic() - started,
+                    outcome,
+                    reason,
+                    job.id[:12],
+                )
 
     def _wait(self, job: Job, error: Exception, now: float) -> None:
         """資源待ちと投稿照合を通常の失敗上限から区別する。"""
@@ -135,5 +180,8 @@ class RecordingPipeline:
         if code == "notion_rate_limit":
             self.tracking.set_cooldown(job.next_attempt)
         logging.warning(
-            "job_pending id=%s stage=%s code=%s", job.id[:12], job.stage, code
+            "job_pending id=%s stage=%s reason=%s",
+            job.id[:12],
+            job.stage,
+            "processing_pending" if isinstance(error, Retryable) else "internal_error",
         )

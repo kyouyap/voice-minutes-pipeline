@@ -1,6 +1,9 @@
 """worker停止が生成部品の寿命へ届くことを検証する。"""
 
+from pathlib import Path
 from unittest.mock import Mock
+
+import pytest
 from voice_minutes.models.settings import ConfigValues
 from voice_minutes.services.recording_pipeline import RecordingPipeline
 
@@ -13,8 +16,13 @@ def test_worker_stop_delegates_to_owned_minutes_component(tmp_path):
     pipeline.processing.cancel.assert_called_once_with()
 
 
-def test_minutes_process_restart_publishes_once(tmp_path, monkeypatch):
+def test_minutes_process_restart_publishes_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """Given JPR到着と追記成否不明 / When 再起動 / Then 一度の生成と一ページで全文を保存する。"""
+    import logging
+
+    caplog.set_level(logging.INFO)
     import hashlib
     import json
     import sys
@@ -108,6 +116,18 @@ def test_minutes_process_restart_publishes_once(tmp_path, monkeypatch):
     assert json.loads(manifest.read_text())["complete"]
     with StateForRead(cfg.data / "state.sqlite3") as db:
         assert db.execute("SELECT stage FROM jobs").fetchone()[0] == "done"
+    messages = [record.getMessage() for record in caplog.records]
+    for phase in ("generation", "publish", "attempt"):
+        assert any(f"phase={phase} event=start" in value for value in messages)
+        assert any(
+            f"phase={phase} event=end" in value and "elapsed_seconds=" in value
+            for value in messages
+        )
+    assert any("outcome=complete" in value for value in messages)
+    assert any("outcome=pending" in value for value in messages)
+    assert any("outcome=cached" in value for value in messages)
+    assert str(arrival) not in caplog.text
+    assert "架空" not in caplog.text
 
 
 class StateForRead:
