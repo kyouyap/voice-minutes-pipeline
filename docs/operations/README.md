@@ -12,6 +12,8 @@
 
 ## 状態確認
 
+2026-10-27の[観測性修正の反映](../work/archives/2026-10-27-observability-cutover.md)で通常workerを復旧した。以前の待機3件は`blocked=1`で保留しており、対象を指定した利用者の再開依頼まで生成・送信しない。新しく同期される録音は通常運用の対象になる。
+
 Minutes内部の進捗と処理時間は[工程記録](processing-metrics.md)で確認します。SQLiteの`stage`とは測定範囲が異なります。
 
 ```sh

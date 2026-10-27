@@ -1,6 +1,6 @@
 # Minutes中心の処理への切替
 
-この版は隔離worktreeで実装・合成検証後、主checkoutの`main`へ統合・pushし、2026-10-27に新workerを起動した。変更版CLI導入、話者分離モデル取得、設定と実行先の切替、heartbeat更新を確認済み。実録音、実Codex生成、実Notion書込みは未確認である。以下は再導入・切替・rollbackの手順。未構成の環境は[初回セットアップ](setup.md)から進める。今回の実施結果は[検証記録](../work/verification.md)を参照する。今回は利用者の指示により追加バックアップを省略した。
+2026-10-27、観測性の修正をmainへ統合・pushし、変更版Minutesを導入して通常workerを起動した。現在の導入値と確認範囲は[本番反映記録](../work/archives/2026-10-27-observability-cutover.md)を参照する。待機3件は意図しない生成・外部送信を防ぐため保留している。実録音の再処理・Notion書込みは切替の確認に含めていない。以下は再導入・切替・rollbackの手順。未構成の環境は[初回セットアップ](setup.md)から進める。
 
 ## 変更するものと保持するもの
 
@@ -10,13 +10,13 @@
 | --- | --- |
 | 実装checkout | `/Users/ogatatakuya/00_Workspace/10_開発/プロジェクト/voice-minutes-pipeline`、`main`。切替時にレビュー済みcommitを固定して記録する |
 | Minutesソース | v0.30.10、commit `8f4aa2fbeea7e7563341c334949d016053403d33` |
-| patch digest | `564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949` |
-| 検証済みarchive | 上記checkoutの`.runtime/minutes-final-fix.tar.gz`。SHA-256 `891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345`。隣の`.build.json`も必要 |
+| patch digest | `b453e8f4488c8b06fadcfcc0c00857cfb7ebcc1771807f20e6a61342c68b0fb1` |
+| 検証済みarchive | 私有操作記録の`release/minutes-observability.tar.gz`（保存先は[本番反映記録](../work/archives/2026-10-27-observability-cutover.md)）。SHA-256 `cd8745dd5cf5053a1c54d21486c32e10981f7c6b23a9add1524959ab11e8fc69`。隣の`.build.json`も必要 |
 | 変更するVMP設定 | `[processing].minutes_bin`のみを上記digest付き導入先へ変更。入力先・data・logs・Notion先・cloud許可・Codexモデル・認証は引き継ぐ |
 | 元native設定 | `data/minutes-config.toml`を保持。workerは読み込んだ値から`data/minutes/config.toml`を生成する |
 | native設定の実効差分 | 出力先=`data/meetings`、認識=`whisper`/日本語、要約=`agent`/設定済みCodex、話者分離=`pyannote-rs`。利用者の認識モデルと保存先は保持。専用CODEX_HOME、実行時間制限、テンプレートを適用 |
 
-最終レビュー修正後の上記archiveを使う。以前の`.runtime/minutes-task2-final.tar.gz`は過去の成果物として保持し、今回上書きしていない。
+現在のmanifestに一致する上記archiveを使う。初回導入の`.runtime/minutes-final-fix.tar.gz`等は過去の成果物として保持し、現在版の代わりには使わない。
 
 現在のLaunchAgent plistと稼働workerは、上記の主checkoutを参照する。旧commit `8649d3f`の固定checkout `/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`は常駐の実行先から外し、現在は停止したまま保持している。
 
@@ -28,15 +28,16 @@
 2. ローカルarchiveのdigest・隣接sidecarを確認して、別版のディレクトリへ導入する。この操作は設定・認証・LaunchAgentを変更しない。
 
    ```sh
+   VMP_ARCHIVE="/Users/ogatatakuya/Library/Application Support/voice-minutes-pipeline-operations/20261027-131111-observability-cutover/release/minutes-observability.tar.gz"
    uv run --locked python scripts/install.py --minutes-only \
-     --minutes-archive .runtime/minutes-final-fix.tar.gz \
-     --minutes-sha256 891090c924c58db25a268d224ce738979c5fbc29f62e5b813d4d6c1ca22cb345
+     --minutes-archive "$VMP_ARCHIVE" \
+     --minutes-sha256 cd8745dd5cf5053a1c54d21486c32e10981f7c6b23a9add1524959ab11e8fc69
    ```
 
 3. 導入先の`minutes --version`の先頭行が次と一致することを確認する。release URLの後続行は判定に使わない。
 
    ```text
-   minutes 0.30.10-vmp.564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949
+   minutes 0.30.10-vmp.b453e8f4488c8b06fadcfcc0c00857cfb7ebcc1771807f20e6a61342c68b0fb1
    ```
 
 4. モデル保存先を確認する。認識モデルは元native設定の`transcription.model`/`model_path`を維持する。話者分離用の`diarization.model_path`は絶対パスで明示し、実効設定が未作成なら元native設定で`model="legacy"`とともに指定する。未指定なら両方の実効保存先は`data/minutes/models`となる。
@@ -48,7 +49,7 @@
      "$VMP_MINUTES" setup --model legacy --diarization
    ```
 
-   `VMP_DATA`は現在のdata絶対パス、`VMP_MINUTES`は次の導入先を事前に指定する。`~/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10-vmp.564cc5e58f3d5de7227071843a203a1ea90038a5eca00a4934bfb5687f67c949/minutes`。設定した話者モデル保存先に`segmentation-3.0.onnx`と`wespeaker_en_voxceleb_CAM++.onnx`があり、workerユーザーが読めることを確認する。`process`は不足ONNXを自動取得しない。ファイル確認は精度評価ではない。
+   `VMP_DATA`は現在のdata絶対パス、`VMP_MINUTES`は次の導入先を事前に指定する。`~/Library/Application Support/voice-minutes-pipeline/tools/minutes/0.30.10-vmp.b453e8f4488c8b06fadcfcc0c00857cfb7ebcc1771807f20e6a61342c68b0fb1/minutes`。設定した話者モデル保存先に`segmentation-3.0.onnx`と`wespeaker_en_voxceleb_CAM++.onnx`があり、workerユーザーが読めることを確認する。`process`は不足ONNXを自動取得しない。ファイル確認は精度評価ではない。
 
 新規導入の場合も通常installerは`--no-start`を付けて実行し、上記archive導入と`minutes_bin`設定、モデルと専用ChatGPT認証・Notion設定の確認を済ませてから起動する。通常installerの`setup --model medium --download-only`は選択済みモデル設定を変更しないが、mediumや不足VADのファイルを追加し得る。選択モデルを削除する手順にはしない。
 
@@ -67,6 +68,8 @@
 5. 別の私有一時領域へ退避内容をコピーして復元確認する。設定のdataだけをその領域に向け、`status`がDB内容・権限・mtimeを変えないことを確認する。workerは起動しない。保存済みJSON/DB内の絶対参照は元の場所を保持するため、別領域での`status`成功を生成・投稿の復旧成功とは扱わない。本復旧では元のパスに戻すか、別途参照移設を検証する。
 
 ## 設定変更と起動確認
+
+起動前に、未完了ジョブが自動処理・外部送信へ進むか確認する。対象の再開が未承認なら停止とworker lockの取得を確認し、対象IDの`blocked=1`だけを設定して変更前行・理由を私有記録へ残す。stage・成果物・投稿manifestを消さず、再試行操作で勝手に保留を解除しない。今回の3件は[本番反映記録](../work/archives/2026-10-27-observability-cutover.md)に従い保留を維持する。
 
 1. 停止を維持したまま、`config.toml`の`[processing].minutes_bin`を変更版の絶対パスへ変更する。変更前後で他の設定値、元nativeモデル選択、専用認証、Notionのdatabase/data sourceが一致することを確認する。credential本文は記録しない。
 2. plistの`ProgramArguments[0]`を切替用checkoutの`.venv/bin/python`、`WorkingDirectory`を同じcheckoutへ向ける。設定引数は既存configの絶対パスを維持する。plistの他の値を保持する。通常installerの再実行で設定一式を置き換えない。

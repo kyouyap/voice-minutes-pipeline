@@ -1,5 +1,7 @@
 # 長時間音声の性能調査
 
+本書は調査完了時点の記録。同日のmain統合・本番導入と待機3件の保留は、後続の[本番反映記録](2026-10-27-observability-cutover.md)を参照する。
+
 状態: 隔離計測、コード修正、合成検証、タスク単位・ブランチ全体の独立レビューが終了。最終レビューの修正必須指摘は0件。2026-10-27の利用者依頼に対応する。[設計](../specs/2026-10-27-issue-unassigned-long-audio-observability-design.md)・[計画](../plans/2026-10-27-issue-unassigned-long-audio-observability.md)に範囲と検証条件を記載した。本番反映は未実施。
 
 ## 1. 15分超過の判断

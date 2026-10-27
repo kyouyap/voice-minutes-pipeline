@@ -2,7 +2,7 @@
 
 SQLiteの`stage`は再開・公開状態を表す。Minutes内部の文字起こしや話者分離の進捗は別の工程記録で確認する。`queued`表示だけで、Minutesが未実行・停止中とは判断しない。
 
-この記録は`0003-long-audio-observability.patch`を含むMinutesと、対応するVMPで追加した。本番導入前のworkerには新しい記録は出ない。導入・切替は[切替手順](minutes-cutover.md)、調査時の実測と適用範囲は[性能調査](../work/archives/2026-10-27-long-audio-performance.md)を参照する。
+この記録は`0003-long-audio-observability.patch`を含むMinutesと、対応するVMPで追加した。2026-10-27に本番へ導入し、通常workerの起動を確認した（[反映記録](../work/archives/2026-10-27-observability-cutover.md)）。待機3件は保留しており、実運用の工程ログは次の通常録音で確認する。導入・切替は[切替手順](minutes-cutover.md)、調査時の実測と適用範囲は[性能調査](../work/archives/2026-10-27-long-audio-performance.md)を参照する。
 
 ## 読む場所と意味
 
