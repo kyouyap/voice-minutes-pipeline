@@ -69,6 +69,10 @@
 
 ## 設定変更と起動確認
 
+workerのLaunchAgentは`ProcessType=Standard`を使う。`Background`を指定すると子プロセスの音声変換や推論にも強い実行制限が掛かり、同じ音声・モデルでも話者分離の900秒期限に達し得る。`Standard`はmacOSの既定相当であり、モデル・並列度・時間上限やメモリ保護を変更しない。根拠と検証範囲は[Issue #13](https://github.com/kyouyap/voice-minutes-pipeline/issues/13)を参照する。
+
+新しいinstallerはこの値を生成するが、既存のplistは自動で更新されない。既存環境に`Background`が残っている場合は、利用者の切替指示を受け、停止・退避を済ませてから`ProcessType`だけを`Standard`へ変更する。他のplist値と設定を保持し、`plutil -lint`で構文を検査してから以下の起動確認を行う。設定一式を作り直す目的で通常installerを再実行しない。
+
 起動前に、未完了ジョブが自動処理・外部送信へ進むか確認する。対象の再開が未承認なら停止とworker lockの取得を確認し、対象IDの`blocked=1`だけを設定して変更前行・理由を私有記録へ残す。stage・成果物・投稿manifestを消さず、再試行操作で勝手に保留を解除しない。今回の3件は[本番反映記録](../work/archives/2026-10-27-observability-cutover.md)に従い保留を維持する。
 
 1. 停止を維持したまま、`config.toml`の`[processing].minutes_bin`を変更版の絶対パスへ変更する。変更前後で他の設定値、元nativeモデル選択、専用認証、Notionのdatabase/data sourceが一致することを確認する。credential本文は記録しない。
