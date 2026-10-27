@@ -6,7 +6,7 @@
 
 | 領域 | 現行正本・採用理由 | 判断の記録 |
 | --- | --- | --- |
-| 日常操作と議事録の内容 | [業務フロー](../business_flow.md)。録音と閲覧を日常操作とし、全実質発言を残す | [全文一括の設計](../../work/specs/2026-10-27-issue-unassigned-whole-input-production-design.md)を2026-10-27に利用者が承認。実装・合成検証済み、全体レビュー中・本番切替前。以前の[移行計画](../../work/plans/2026-10-26-issue-unassigned-minutes-centered-pipeline.md)は当時の合意を保持 |
+| 日常操作と議事録の内容 | [業務フロー](../business_flow.md)。録音と閲覧を日常操作とし、全実質発言を残す | [全文一括の設計](../../work/specs/2026-10-27-issue-unassigned-whole-input-production-design.md)を2026-10-27に利用者が承認。実装・合成検証・独立レビュー済み・本番切替前。以前の[移行計画](../../work/plans/2026-10-26-issue-unassigned-minutes-centered-pipeline.md)は当時の合意を保持 |
 | Minutesへの生成集約と話者表示 | [アーキテクチャ](../architecture.md#再利用とカスタム調整)。既存機能の調整を優先し、独自の後段生成を増やさない | [全文一括の設計・実行計画](../../work/README.md)。生成した人物名の一覧と確認済みの話者対応表を区別し、新旧成果物の表示互換を保持する |
 | 再開・成否不明・既存成果物の保持 | [処理シーケンス](../sequence.md)、[既存データからの切替](../architecture.md#既存データからの切替) | [復帰設計](../../work/specs/2026-10-26-issue-unassigned-basic-pipeline-rollback-design.md)、[切替手順](../../operations/minutes-cutover.md) |
 | ソースの責務と依存方向 | [実装規約](../../../src/AGENTS.md)。Serviceが工程をつなぎ、ComponentとClientが操作を受け持つ | [移行計画](../../work/plans/2026-10-26-issue-unassigned-minutes-centered-pipeline.md)、[検証記録](../../work/verification.md) |

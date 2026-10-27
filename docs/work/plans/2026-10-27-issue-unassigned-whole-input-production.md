@@ -86,8 +86,8 @@
 - [x] 実出力を使う必要がある確認は保存済みキャッシュから私有領域で行い、実音声再処理・試験投稿と混同しない。
 - [x] 正本の古い分割生成・元ラベルのみの前提を新仕様へ更新し、導入前・導入後を区別する。
 - [x] 最終コードで`make check build`を実行し、nativeの関連・回帰検査と本番featureのrelease buildを確認する。
-- [ ] 全体レビューを分離し、重大指摘があれば修正と対象再検証を行う。
-- [ ] code・検証結果・配布物・保留状態・切替差分を提示する。本番停止・設定切替・Notion書込みは、このレビュー可能な結果の確認後に扱う。
+- [x] 全体レビューを分離し、重大指摘があれば修正と対象再検証を行う。
+- [x] code・検証結果・配布物・保留状態・切替差分を提示する。本番停止・設定切替・Notion書込みは、このレビュー可能な結果の確認後に扱う。
 
 ## 実行順と所有範囲
 
@@ -95,7 +95,7 @@ Task 1とTask 2は上記の接続契約を固定し、Rust/patch群とPython/tem
 
 ## 実施記録
 
-状態: **実装・合成検証済み、全体レビュー中・本番未反映**。2026-10-27、変更前の`make check`は259件成功、Ruff・mypy（src 48ファイル）・文書521リンク・workflow・shellの検査が成功した。
+状態: **実装・合成検証・独立レビュー済み・本番未反映**。2026-10-27、変更前の`make check`は259件成功、Ruff・mypy（src 48ファイル）・文書521リンク・workflow・shellの検査が成功した。
 
 ### Minutesの配布候補
 
@@ -119,3 +119,14 @@ Task 2のcommitは`2b984d9`・`de4db47`。新形式の名前・Markdown構造、
 追加の接続確認では、本表の実Minutes binaryと正式テンプレートを使い、架空応答を返す代替CLIで`resummarize --apply`→`get --json`→Python検査→FakeNotion保存・読み戻し→同一ページへの再開を確認した。決定事項のblock型、明示期限の保持、不明期限の表示も確認した。実モデル・実Notion呼出しは0回。記録は作業checkoutの`.runtime/whole-input-production/integration-result.json`と`final-check-build.log`に保持する。
 
 承認済みexperiment 0.2.0の文章基準・架空例は正式テンプレートと一致することを比較確認した。実験版はmarker/versionのみ変更し、本文は維持した。run-003の再生成や実音声の処理、内容・話者の精度採点は行っていない。本番を読み取りで確認した時点では9件完了・3件保留、SQLite正常、PID72780のheartbeat継続。今回の切替・保留解除・Notion操作は未実施である。
+
+
+### 最終レビューと次の操作
+
+2026-10-27、main `5fe287d`から`7d23409`までの全7commit・29ファイルを、実装担当とは別の`sdd_final_reviewer`がレビューした。**Ready to merge: Yes、Critical / Important 0件**。既存native警告とTOML書式の観測も評価し、今回の統合を妨げる新規問題は認めなかった。詳細は私有作業先の`.runtime/whole-input-production/final-review.md`に保持する。
+
+本番checkoutとremote mainは読み取り確認時に`5fe287d`で一致し、checkoutはcleanだった。LaunchAgentとheartbeatはPID72780で一致し、導入済みMinutesは観測性版`b453e8f4...`のまま。SQLiteは9件完了・3件保留、整合性検査は正常。backup対象と復元確認用コピーのファイルサイズ見積りは計0.55 GiB、空きは3.42 GiBだった。これは実backup・復元確認の代わりではない。
+
+次は、利用者が本結果を確認した後にmain統合・pushと本番切替を扱う。切替中は稼働workerが参照するcheckoutを更新せず、停止・保全後に本番のcodeとbinaryを更新する。3件の保留を維持し、既存録音・ページを再生成しない。実Notionの完成表示と切替後のworkerは未検証である。
+
+実装では、既存worktreeを再利用し、指定役割で順次実装・レビューした。設計の承認を実装・テストの承認として扱い、内部のタスク分割に再承認を求めなかった。いずれも本番操作の許可へ拡張していない。
