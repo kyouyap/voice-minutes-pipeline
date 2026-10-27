@@ -38,11 +38,11 @@
 - Consumes: 設計の配置表、移動前manifest `/tmp/vmp-issue7/before.json`、収集plugin `/tmp/vmp-issue7/collection_manifest.py`。
 - Produces: 新配置の22ファイルとqualified import。Task 2が文書例の参照先として使う。
 
-- [ ] 設計の配置表をJSON対応表としてSDD workspaceへ保存する。
-- [ ] `git mv`で22ファイルを移動し、空の`__init__.py`、共有module import、root算出、現行参照を更新する。
-- [ ] 移動後manifestを同じpluginで採取し、対応表でパスを正規化した前後の全レコードを比較する。期待値は210件・差分0。fixtureを供給するmoduleの同一性もimport差分で確認する。
-- [ ] 全collectionに加え、共有importを使う新配置の`test_minutes_rendering.py`・`test_cutover.py`・`test_minutes_build.py`を単独ファイル指定で実行する。`make architecture`と`tests/packaging/test_packaging.py`も実行し、全成功を確認する。
-- [ ] 差分を自己レビューし、対象ファイルのみcommitする。移動は振る舞い変更を伴わないため、新たな失敗テストや規約をなぞるテストを追加しない。
+- [x] 設計の配置表をJSON対応表としてSDD workspaceへ保存する。
+- [x] `git mv`で22ファイルを移動し、空の`__init__.py`、共有module import、root算出、現行参照を更新する。
+- [x] 移動後manifestを同じpluginで採取し、対応表でパスを正規化した前後の全レコードを比較する。期待値は210件・差分0。fixtureを供給するmoduleの同一性もimport差分で確認する。
+- [x] 全collectionに加え、共有importを使う新配置の`test_minutes_rendering.py`・`test_cutover.py`・`test_minutes_build.py`を単独ファイル指定で実行する。`make architecture`と`tests/packaging/test_packaging.py`も実行し、全成功を確認する。
+- [x] 差分を自己レビューし、対象ファイルのみcommitする。移動は振る舞い変更を伴わないため、新たな失敗テストや規約をなぞるテストを追加しない。
 
 ### Task 2: 分類・実I/O境界とテストの選び方を正本へ記載する
 
@@ -52,11 +52,11 @@
 - Consumes: Task 1の配置。実I/Oの根拠は既存testのassert・起動処理で確認する。
 - Produces: tests/AGENTSを分類・配置・安全条件の正本にし、検証戦略との分担を保つ。
 
-- [ ] Unit・Integration・E2Eの定義と、配置・保証水準との違いを記載する。
-- [ ] process/thread/network/file・SQLite/時間の分類別ルール、代替、隔離、timeout、成功失敗時cleanupを記載する。ファイルやSQLiteを使う既存試験はIntegrationとし、公開入口を通らない一連フローをE2Eとしない。
-- [ ] ソース責務・補助script・配布・architectureの配置と変更時の選び方、JPR・代替Minutes実process・FakeNotion応答断再開・Darwinの具体例を記載する。
-- [ ] 自動marker/guard/分類別入口の未導入と、既存packagingの個別timeout・thread試験の異常時cleanupの不足を確認箇所・撤去条件付きで示す。通常の規約例外として固定しない。
-- [ ] `make docs-check`と記述の根拠を確認し、自己レビュー後commitする。文書だけをなぞる新規テストは追加しない。
+- [x] Unit・Integration・E2Eの定義と、配置・保証水準との違いを記載する。
+- [x] process/thread/network/file・SQLite/時間の分類別ルール、代替、隔離、timeout、成功失敗時cleanupを記載する。ファイルやSQLiteを使う既存試験はIntegrationとし、公開入口を通らない一連フローをE2Eとしない。
+- [x] ソース責務・補助script・配布・architectureの配置と変更時の選び方、JPR・代替Minutes実process・FakeNotion応答断再開・Darwinの具体例を記載する。
+- [x] 自動marker/guard/分類別入口の未導入と、既存packagingの個別timeout・thread試験の異常時cleanupの不足を確認箇所・撤去条件付きで示す。通常の規約例外として固定しない。
+- [x] `make docs-check`と記述の根拠を確認し、自己レビュー後commitする。文書だけをなぞる新規テストは追加しない。
 
 ## 統合と最終検証
 
