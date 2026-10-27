@@ -44,33 +44,33 @@
 
 **Interfaces:** 上記のFrontmatter/preview/固定警告を出力する。新識別子のない既存方式は従来通り。sourceは固定upstream+既存3patchを基準に別の私有作業先へ用意する。
 
-- [ ] 架空入力で、新識別子の256,000 bytes入力と10,000 bytes Notesが全量1回で渡り、各上限+1 byteは外部呼び出し0回になるRedを確認する。
-- [ ] 返答の256,000 bytesを保持し、+1 byteは切り捨てず固定理由で失敗するRedを確認する。
-- [ ] 必要節・終端・人物一覧・呼び名に不正がある場合に未完成とするケースを追加する。
-- [ ] 既存のrunner、処理警告、Markdown保存、get/previewを最小差分で接続する。上限失敗後は後続の外部話者推定とタイトル生成を止める。
-- [ ] 新メタデータの保存/get、preview非適用の元ファイル不変、旧ファイル読取りのGreenを確認する。
-- [ ] 関連Rustテストとfmtを実行し、固定元への追加patchとdigestを生成・適用確認する。
-- [ ] タスクレビューで重大指摘を解消する。
+- [x] 架空入力で、新識別子の256,000 bytes入力と10,000 bytes Notesが全量1回で渡り、各上限+1 byteは外部呼び出し0回になるRedを確認する。
+- [x] 返答の256,000 bytesを保持し、+1 byteは切り捨てず固定理由で失敗するRedを確認する。
+- [x] 必要節・終端・人物一覧・呼び名に不正がある場合に未完成とするケースを追加する。
+- [x] 既存のrunner、処理警告、Markdown保存、get/previewを最小差分で接続する。上限失敗後は後続の外部話者推定とタイトル生成を止める。
+- [x] 新メタデータの保存/get、preview非適用の元ファイル不変、旧ファイル読取りのGreenを確認する。
+- [x] 関連Rustテストとfmtを実行し、固定元への追加patchとdigestを生成・適用確認する。
+- [x] タスクレビューで重大指摘を解消する。
 
 ## Task 2: Python受入・正式プロンプト・Notion表示
 
 **Files:**
 - Modify: `src/voice_minutes/models/minutes_validation.py`、必要に応じて同責務のMarkdown検査補助。
 - Modify: `src/voice_minutes/components/notion_rendering.py`、`minutes_processing.py`、`src/voice_minutes/clients/minutes.py`の必要箇所。
-- Modify: `src/voice_minutes/templates/minutes/meeting-record.md`。
+- Modify: `src/voice_minutes/templates/minutes/meeting-record.md`。実験テンプレートは本文の基準を維持し、新方式識別子・版情報だけ必要に応じて同期する。
 - Test: `tests/voice_minutes/components/test_minutes_processing.py`、`test_minutes_rendering.py`、`tests/voice_minutes/services/test_process_flow.py`と既存fixtureの担当範囲。
 
 **Interfaces:** Task 1の新メタデータ・固定警告を消費する。既存の`validate_minutes(value: dict[str, object]) -> None`と`render_minutes(...)`の呼出契約は維持する。
 
-- [ ] 新メタデータと架空の名前付き太字発言が受入・表示されるRedを確認する。
-- [ ] 未宣言名、空・重複一覧、未知形式、無話者本文を拒否するケースを追加する。
-- [ ] 既知の上限理由が即`blocked=1`となり、次回pollでCLI・Notionを呼ばないRedを確認する。
-- [ ] 実験0.2.0を正式テンプレートへ反映し、新識別子と人物一覧の契約を明記する。実名や実会話を例へ追加しない。
-- [ ] 完成検査で新旧を分け、名前を推定し直さずに新方式を受け付ける。固定理由を任意の例外文の解析なしで既存Permanentへ接続する。
-- [ ] 新方式を`決定事項`・`TODO`・`議事メモ`の順で表示し、空欄時の不在表示、担当者・期限、話者名の太字・最大3段・発言順を保つ。根拠のない目的を作らない。
-- [ ] 非公開の内部一覧・Transcript・coverageを出さず、旧形式と固定投稿manifestの表示は維持する。
-- [ ] 保存済み成果物からの再開がCLI0回・Notion同一ページとなるケースを既存FakeNotionで確認する。
-- [ ] 担当pytest、Ruff、mypyを実行し、タスクレビューで重大指摘を解消する。
+- [x] 新メタデータと架空の名前付き太字発言が受入・表示されるRedを確認する。
+- [x] 未宣言名、空・重複一覧、未知形式、無話者本文を拒否するケースを追加する。
+- [x] 既知の上限理由が即`blocked=1`となり、次回pollでCLI・Notionを呼ばないRedを確認する。
+- [x] 実験0.2.0を正式テンプレートへ反映し、新識別子と人物一覧の契約を明記する。実名や実会話を例へ追加しない。
+- [x] 完成検査で新旧を分け、名前を推定し直さずに新方式を受け付ける。固定理由を任意の例外文の解析なしで既存Permanentへ接続する。
+- [x] 新方式を`決定事項`・`TODO`・`議事メモ`の順で表示し、空欄時の不在表示、担当者・期限、話者名の太字・最大3段・発言順を保つ。根拠のない目的を作らない。
+- [x] 非公開の内部一覧・Transcript・coverageを出さず、旧形式と固定投稿manifestの表示は維持する。
+- [x] 保存済み成果物からの再開がCLI0回・Notion同一ページとなるケースを既存FakeNotionで確認する。
+- [x] 担当pytest、Ruff、mypyを実行し、タスクレビューで重大指摘を解消する。
 
 ## Task 3: 境界間の統合・正本更新・最終確認
 
@@ -81,14 +81,41 @@
 
 **Interfaces:** native新形式→get JSON→保存→Python検査→Notion表示→再開を同じ契約で確認する。差分の段階で本番を切り替えない。
 
-- [ ] nativeとPythonのキー・固定理由・旧形式の判定が一致することを照合する。
-- [ ] 架空データで通常入口からNotion保存・読み戻しまでの合成確認を行う。上限失敗では生成後の外部呼出しと投稿がないことも確認する。
-- [ ] 実出力を使う必要がある確認は保存済みキャッシュから私有領域で行い、実音声再処理・試験投稿と混同しない。
-- [ ] 正本の古い分割生成・元ラベルのみの前提を新仕様へ更新し、導入前・導入後を区別する。
-- [ ] 最終コードで`make check build`を実行し、nativeの関連・回帰検査と本番featureのrelease buildを確認する。
+- [x] nativeとPythonのキー・固定理由・旧形式の判定が一致することを照合する。
+- [x] 架空データで通常入口からNotion保存・読み戻しまでの合成確認を行う。上限失敗では生成後の外部呼出しと投稿がないことも確認する。
+- [x] 実出力を使う必要がある確認は保存済みキャッシュから私有領域で行い、実音声再処理・試験投稿と混同しない。
+- [x] 正本の古い分割生成・元ラベルのみの前提を新仕様へ更新し、導入前・導入後を区別する。
+- [x] 最終コードで`make check build`を実行し、nativeの関連・回帰検査と本番featureのrelease buildを確認する。
 - [ ] 全体レビューを分離し、重大指摘があれば修正と対象再検証を行う。
 - [ ] code・検証結果・配布物・保留状態・切替差分を提示する。本番停止・設定切替・Notion書込みは、このレビュー可能な結果の確認後に扱う。
 
 ## 実行順と所有範囲
 
 Task 1とTask 2は上記の接続契約を固定し、Rust/patch群とPython/template群の所有範囲を分けて進める。親がTask 3の統合・文書・最終検証を担当する。実装者は互いの担当ファイルを変更せず、契約の変更が必要なら親へ共有する。
+
+## 実施記録
+
+状態: **実装・合成検証済み、全体レビュー中・本番未反映**。2026-10-27、変更前の`make check`は259件成功、Ruff・mypy（src 48ファイル）・文書521リンク・workflow・shellの検査が成功した。
+
+### Minutesの配布候補
+
+Task 1のcommitは`aa6b7d8`・`2065c1d`。新テスト12件、関連回帰は要約142件・処理185件（既存1件ignored）・Markdown95件が成功した。fmt、固定元へのpatch実適用、同じ本番featureでのrelease build、私有導入先でのinstaller・plugin読込・非適用preview・get確認が成功した。native単体の回帰と代替CLIによる確認であり、実音声・実モデル・Notion・本番workerの確認ではない。独立レビューで未解析の一覧行が黙って落ちる問題を修正し、対象の再レビューで重大指摘は解消した。既存の`knowledge.rs`テスト警告3件は差分外として保持し、警告なしとは扱わない。
+
+| 識別情報 | 値 |
+| --- | --- |
+| Minutes | `0.30.10-vmp.5b95f2d7a78e6b4d928c1827af9732d1d52bf59518d0fe0e1dad337ec307fa26` |
+| binary SHA-256 | `0948201c2fa135cd0f230031b74fbe64288ba41c0904a05fb13baa4c06d528ff` |
+| archive SHA-256 | `85be6da107b62e8092b0aaa1bc32d2105359ee73d733a6bec4527e818c92b59b` |
+| 配布候補の場所 | 作業checkout内`.runtime/whole-input-production/minutes-macos-arm64-sherpa-shared.tar.gz`と隣接`.build.json` |
+
+同梱3 libraryは既存の検証済みlibraryと同一hash。旧配布物・本番導入先・モデル・設定は変更していない。切替前に本表の値と最終manifestの一致を確認する。
+
+### Pythonと接続の検証
+
+Task 2のcommitは`2b984d9`・`de4db47`。新形式の名前・Markdown構造、3種類の上限理由による即時保留、未知失敗の回数制限付き再試行を検証した。独立レビューで、nativeの決定事項の内部チェック記号がNotionでもTODOになる問題と、期限なしTODOの表示漏れを修正した。新形式は決定事項を通常の箇条書きにし、TODOだけをチェック項目にする。期限不明は`期限: 未定`を表示する。対象の再レビューで重大指摘は解消した。
+
+最終コードで`make check build`が成功。pytestは**291件成功（54.94秒）**、Ruff・mypy（src 48ファイル）・文書529リンク・workflow・shellの検査が成功し、wheelとsdistを作成した。新旧Pipelineの合成試験は、追記応答喪失後の再開で生成1回・同一ページ1件・原順全文・DB完了を確認する。旧固定manifestの再開はrendererを呼ばず、保存済み計画を保持する。
+
+追加の接続確認では、本表の実Minutes binaryと正式テンプレートを使い、架空応答を返す代替CLIで`resummarize --apply`→`get --json`→Python検査→FakeNotion保存・読み戻し→同一ページへの再開を確認した。決定事項のblock型、明示期限の保持、不明期限の表示も確認した。実モデル・実Notion呼出しは0回。記録は作業checkoutの`.runtime/whole-input-production/integration-result.json`と`final-check-build.log`に保持する。
+
+承認済みexperiment 0.2.0の文章基準・架空例は正式テンプレートと一致することを比較確認した。実験版はmarker/versionのみ変更し、本文は維持した。run-003の再生成や実音声の処理、内容・話者の精度採点は行っていない。本番を読み取りで確認した時点では9件完了・3件保留、SQLite正常、PID72780のheartbeat継続。今回の切替・保留解除・Notion操作は未実施である。

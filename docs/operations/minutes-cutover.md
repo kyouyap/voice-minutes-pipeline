@@ -2,7 +2,19 @@
 
 2026-10-27、観測性の修正をmainへ統合・pushし、変更版Minutesを導入して通常workerを起動した。現在の導入値と確認範囲は[本番反映記録](../work/archives/2026-10-27-observability-cutover.md)を参照する。待機3件は意図しない生成・外部送信を防ぐため保留している。実録音の再処理・Notion書込みは切替の確認に含めていない。以下は再導入・切替・rollbackの手順。未構成の環境は[初回セットアップ](setup.md)から進める。
 
-## 変更するものと保持するもの
+## 全文一括方式への次の切替
+
+2026-10-27に[全文一括方式の設計と実装](../work/README.md)が承認された。本番切替は未実施。下表の観測性版は現在の導入記録として保持し、新方式の配布物と混同しない。
+
+1. レビュー済みcodeと`patches/minutes/upstream.json`に一致する新archive・隣接`.build.json`・SHA-256・`minutes --version`を揃える。試作のrun-003用binaryを本番へ流用しない。
+2. 正式テンプレートの`MEETING_RECORD_WHOLE_NAMED_V1`、要約engine=`agent`、新しい`meeting_record`の受入・日本語表示を合成試験で確認する。モデル・並列度・時間制限・原音の処理は変更しない。
+3. 現在のworker・全ジョブ・3件の保留・完了ページ・投稿manifestを読み取り、停止とbackupの前に切替対象を提示する。保留解除や既存録音の再生成を切替へ含めない。
+4. 切替の確認を受けてから、以下の保全・復元確認・設定変更・単一worker確認を実施する。新方式の上限超過は即保留とし、自動分割や同じ録音の再処理へ戻さない。
+5. workerのheartbeat・lock・SQLite・既存成果物を確認する。実録音とNotion書込みの検証を行う場合は、別途対象を決めて承認を得る。
+
+旧成果物は従来の受入・表示を維持する。保存済み投稿計画を持つジョブはその計画を再利用し、切替で見出しや話者表記を書き換えない。rollbackでも切替後の公開状態と成果物を保全し、DBを古いsnapshotで上書きしない。
+
+## 現在導入済みの観測性版
 
 新規録音は変更版Minutesの`process`で生成し、`get --json`の結果を保存してNotionへ渡す。旧独自生成は呼ばない。旧v1/v2成果物と投稿manifest、完了済みページ、旧非公開意図、旧memory表と未反映行は保持する。
 
@@ -16,7 +28,7 @@
 | 元native設定 | `data/minutes-config.toml`を保持。workerは読み込んだ値から`data/minutes/config.toml`を生成する |
 | native設定の実効差分 | 出力先=`data/meetings`、認識=`whisper`/日本語、要約=`agent`/設定済みCodex、話者分離=`pyannote-rs`。利用者の認識モデルと保存先は保持。専用CODEX_HOME、実行時間制限、テンプレートを適用 |
 
-現在のmanifestに一致する上記archiveを使う。初回導入の`.runtime/minutes-final-fix.tar.gz`等は過去の成果物として保持し、現在版の代わりには使わない。
+上記archiveは観測性版の導入記録であり、全文一括方式を含む新manifestには一致しない。再導入する版のmanifest・archive・sidecar・versionを揃える。初回導入の`.runtime/minutes-final-fix.tar.gz`等は過去の成果物として保持し、別版の代わりには使わない。
 
 現在のLaunchAgent plistと稼働workerは、上記の主checkoutを参照する。旧commit `8649d3f`の固定checkout `/Users/ogatatakuya/.codex/worktrees/legacy-runtime-before-minutes/voice-minutes-pipeline`は常駐の実行先から外し、現在は停止したまま保持している。
 

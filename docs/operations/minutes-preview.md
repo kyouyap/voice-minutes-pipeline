@@ -2,7 +2,7 @@
 
 `scripts/preview_minutes.py`で保存済みの話者付き文字起こしとテンプレートを固定し、既存Minutesの `resummarize` を非適用のpreviewとして実行する。Whisper・話者分離を呼ばず、新しい結果を私有領域へ保存する。本番workerやNotionへの反映は行わない。
 
-これはプロンプト調整用の補助入口であり、通常の録音処理やNotion投稿の再試行とは別に使う。全発言保持・人物名・整文の品質基準は[実験用テンプレート](../../src/voice_minutes/templates/minutes/meeting-record-experiment.md)を参照する。通常workerのテンプレートは変更しない。
+これはプロンプト調整用の補助入口であり、通常の録音処理やNotion投稿の再試行とは別に使う。全発言保持・人物名・整文の品質基準は[実験用テンプレート](../../src/voice_minutes/templates/minutes/meeting-record-experiment.md)を参照する。この入口はworkerが使うテンプレートを書き換えない。承認済みの本文基準を正式テンプレートへ反映する作業は[全文一括方式の実装計画](../work/plans/2026-10-27-issue-unassigned-whole-input-production.md)で扱う。
 
 ## 1. 入力と指示文を固定する
 
@@ -52,10 +52,10 @@ uv run --locked python scripts/preview_minutes.py run "$VMP_EXPERIMENT_ROOT/run-
 
 ## 出力の確認範囲
 
-実験用テンプレートは、利用者と合意した人物推定・整文・補完の記載ルールを持つ。一方、モデルの返答は既存Minutesが解析する `MEETING_RECORD_V1` の内部形式で受け取る。
+実験用テンプレートは、利用者と合意した人物推定・整文・補完の記載ルールを持つ。モデルの返答はMinutesの内部形式で受け取る。新方式の識別子`MEETING_RECORD_WHOLE_NAMED_V1`に対応するbinaryでは、人物一覧を`result.json`の`data.meeting_record`で確認できる。旧binaryのpreviewにはこの欄がないため、binaryとテンプレートの組み合わせを実験manifestで確認する。
 
 `preview.md` はnativeの生成結果であり、Notion向けの最終レイアウトを適用した完成ページではない。内部のSummary等の見出しも含み得る。この段階で、承認済みの日本語テンプレートへの表示変換や、本番への反映まで完了したとは扱わない。
 
-長い入力は既存の分割処理で生成される。各部分へ会話全体の人物・文脈が自動で共有されることは保証しない。最初の結果を読み、呼び名の一貫性、補完の自然さ、応答関係、実質発言の保持を確認してからプロンプトを確定する。
+新方式は[アーキテクチャの上限](../project/architecture.md#長い録音の扱い)内の入力を一括で生成し、超過時は分割せず保留する。run-001は旧分割方式、run-002/003は私有の試作binaryによる一括方式の記録であり、再実行せず比較用に保持する。利用者はrun-003の文章を概ね了承した。本番接続の検証と本番切替は別に確認する。
 
 この入口の合成テストは、隔離・呼出し・保存・本文非漏洩を確認する。実会話の品質を証明するものではない。対象と来歴は[実装計画](../work/plans/2026-10-27-issue-unassigned-cached-minutes-preview.md)と、実験先のmanifestで確認する。

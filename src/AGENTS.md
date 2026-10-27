@@ -77,9 +77,9 @@ CommandからComponent・Clientへの直接依存、ServiceからClient・SDK・
 | Notion公開 | 保存済み議事録の参照先、録音情報 | 表示変換、保存、読み戻し照合、投稿再開 | NotionページのURLと完了・待機などの公開結果 |
 | 状態管理 | 処理ID、保存・取得する状態 | 録音全体の進捗の保存・取得 | 現在の進捗 |
 
-Minutes処理は、タイトルなどの基本情報、まとめ、話者付きの逐語録、話者と名前の対応表を取得可能な形でローカルへ保存し、その参照先を返す。Minutesの標準出力を基本とし、合意した逐語録を追加する。このリポジトリ用に議事録全体を別形式へ作り直す経路は増やさない。`get --json`のnative値を`minutes_artifacts/<id>.minutes.json`へ保存し、`ArtifactRef`で渡す。元Markdownとnative状態は別途保持する。
+Minutes処理は、基本情報、まとめ、名前付きの議事メモ、新形式識別子・生成話者一覧をローカルへ保存し、その参照先を返す。旧成果物では元ラベルと既存の話者対応表も引き続き読む。このリポジトリ用に議事録全体を別形式へ作り直す生成経路は増やさない。`get --json`のnative値を`minutes_artifacts/<id>.minutes.json`へ保存し、`ArtifactRef`で渡す。元Markdown・Transcript・既存の由来情報・native状態は私有領域に保持する。
 
-Serviceは保存済み議事録の参照先と録音情報をNotion公開Componentへ渡す。Service自体はファイルを開かず、公開ComponentがClientを使って読み取り、話者名の適用とNotion表示への変換を行う。参照先や録音情報は値として渡し、生のClientや接続を受け渡さない。
+Serviceは保存済み議事録の参照先と録音情報をNotion公開Componentへ渡す。Service自体はファイルを開かず、公開ComponentがClientを使って読み取り、新旧の契約に応じた検査と表示変換を行う。新形式の生成済み話者名を推定・匿名化・対応表で再置換しない。旧形式は従来の話者対応表を使う。参照先や録音情報は値として渡し、生のClientや接続を受け渡さない。容量の上限と新旧の検査境界は[アーキテクチャ](../docs/project/architecture.md)を正本とする。
 
 公開時の再試行は保存済みの同じ議事録を使い、Minutesへ再生成を依頼しない。投稿開始後の内容固定と成否不明の照合は、以下の状態管理・失敗契約に従う。
 
