@@ -1,3 +1,13 @@
+# 2026-10-27 長時間音声の性能調査と工程記録の修正
+
+約2時間の同一音声を、依頼前から開始済みの隔離計測で確認した。文字起こしは31分34秒、話者分離は1分50秒で終了し、分離は成功した。前回900秒待機の直接原因は再現できていない。実測条件・比較案・検証の詳細は[性能調査](archives/2026-10-27-long-audio-performance.md)を正本とする。
+
+工程記録と話者分離の失敗理由保持を`fix/long-audio-observability`へ実装し、Python223件、native core no-default2059件、diarize有効対象14件が成功した。Ruff、mypy、nativeの形式・patch検査、本番同featureのarm64 release build、独立最終レビューを確認した。
+
+通常workerは利用者の指示による停止を維持し、計測用プロセスも終了した。本番のbinary・設定、SQLiteのジョブ状態、既存成果物・Notionページは変更していない。**主checkoutへの統合・push・本番導入は未実施**。精度の比較・採点も実施していない。以下は各作業時点の履歴である。
+
+---
+
 # 2026-10-27 mainのpushと新方式の起動
 
 利用者の依頼により、mainをGitHubのprivate repositoryへpushし、変更版Minutesによる新workerを起動した。主checkoutの実行コードは`dd001b2`で、常駐PID **44244**、実行先とheartbeatの継続、workerロックの保持を確認した。追加バックアップは作成していない。
@@ -8,7 +18,7 @@
 - `healthcheck --remote`の全項目が成功。専用ChatGPT認証、音声モデル、Notion tokenの取得と実data sourceのschemaを確認した。認証本文は記録していない。
 - 起動後も既存12件はdone、400成果物と旧memory 15表は不変、SQLiteの`quick_check`はokだった。新しい実録音の生成・Notion保存の一連処理と、認識・話者推定の精度評価は実施していない。
 
-起動時のコード・設定と確認結果の詳細は[切替手順](../operations/minutes-cutover.md)を参照する。以下は起動前の実施履歴であり、現在の起動状態と実行先は本節を正本とする。
+起動時のコード・設定と確認結果の詳細は[切替手順](../operations/minutes-cutover.md)を参照する。本節は起動時点の記録であり、現在の稼働状態と実行先は`service status`と実際のLaunchAgentで確認する。
 
 ---
 

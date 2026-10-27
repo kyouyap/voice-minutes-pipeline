@@ -1,6 +1,6 @@
 # 長時間音声の性能調査
 
-状態: 隔離計測、コード修正、合成検証、タスク単位レビューが終了。ブランチ全体の最終レビュー前。2026-10-27の利用者依頼に対応する。[設計](../specs/2026-10-27-issue-unassigned-long-audio-observability-design.md)・[計画](../plans/2026-10-27-issue-unassigned-long-audio-observability.md)に範囲と検証条件を記載した。本番反映は未実施。
+状態: 隔離計測、コード修正、合成検証、タスク単位・ブランチ全体の独立レビューが終了。最終レビューの修正必須指摘は0件。2026-10-27の利用者依頼に対応する。[設計](../specs/2026-10-27-issue-unassigned-long-audio-observability-design.md)・[計画](../plans/2026-10-27-issue-unassigned-long-audio-observability.md)に範囲と検証条件を記載した。本番反映は未実施。
 
 ## 1. 15分超過の判断
 
@@ -93,9 +93,10 @@ WhisperのFlash Attentionは、固定依存whisper-rs 0.16.0のRust既定値がf
 | Python対象とアーキテクチャ | 48 passed。Ruff成功、mypyは設定どおり48 source files成功 |
 | Rust core全体・no-default-features | 2059 passed / 0 failed / 1 ignored（337.73秒）。実モデル不要の範囲 |
 | Rust diarize feature対象 | 境界、期限超過、Busy、fallback、警告、安全ログの14件成功 |
+| Markdown | 全Markdownのlychee offline・見出し参照検査でエラー0 |
 | native形式とpatch | rustfmt、core no-default clippy、固定commitからの3patch適用、digest/source照合成功 |
 | 本番と同じfeature組合せのビルド | arm64 release、parakeet/metal/engine-sherpaで成功。隔離環境で版情報とhelp計4件成功。導入はしていない |
-| 独立レビュー | Nativeタスクは修正必須指摘なし。VMPタスクで見つかった停止回帰は修正後の再レビューで解消確認。全体最終レビューは別途実施 |
+| 独立レビュー | Nativeタスクは修正必須指摘なし。VMPタスクで見つかった停止回帰は修正後の再レビューで解消確認。全体最終レビューも修正必須指摘0 |
 
 Pythonの追加検証は不明/ゼロ/負/非有限の音声時間、成功・失敗・停止時の終了ログ、機密sentinelの非露出、cache利用時のprobe/process/get省略、停止後の次CLI起動禁止を含む。既存の投稿再開テストで生成1回・ページ1件・全文保存を維持した。
 
