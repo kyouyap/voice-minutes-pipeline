@@ -24,4 +24,6 @@
 
 2026-10-28、主チェックアウトのローカル文書へ反映した。READMEの初回設定5段階を各手順の該当節へつなぎ、Notionの保存先・保存途中の表示・`status`の`done`による結果確認をまとめた。独立したreviewerは両リポジトリのreader-oriented-writingと運用の正本を照合し、内容上の指摘はなかった。
 
-`make docs-check`はリンク・見出し参照576件を検査し、Errors 0、終了コード0。`git diff --check`も終了コード0。これは文書の参照と説明内容の確認であり、実録音処理・認証更新・稼働サービス操作・Notion投稿は行っていない。commit・pushは本作業に含めていない。
+`make docs-check`はリンク・見出し参照576件を検査し、Errors 0、終了コード0。`git diff --check`も終了コード0。これは文書の参照と説明内容の確認であり、実録音処理・認証更新・稼働サービス操作・Notion投稿は行っていない。この時点ではcommit・pushは実施していない。
+
+2026-10-29、利用者のPR作成依頼を受け、`docs/readme-usage-guide`ブランチへcommit・pushし、main向けの[PR #15](https://github.com/kyouyap/voice-minutes-pipeline/pull/15)を作成した。作成前にも文書検査と差分検査を再実行して成功を確認した。CIの結果とmerge状態はPRを正本とする。

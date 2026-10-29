@@ -1,6 +1,6 @@
 # READMEから使い始められる案内への再調整
 
-状態: 2026-10-28の会話で利用者が構成1と本設計を承認。READMEへ反映し、独立レビュー・文書検査済み（ローカル）。[実行計画と検証結果](../plans/2026-10-28-issue-unassigned-readme-usage-guide.md)を参照する。
+状態: 2026-10-28の会話で利用者が構成1と本設計を承認。READMEへ反映し、独立レビュー・文書検査済み。2026-10-29の依頼で[PR #15](https://github.com/kyouyap/voice-minutes-pipeline/pull/15)として提出済み（未merge）。[実行計画と検証結果](../plans/2026-10-28-issue-unassigned-readme-usage-guide.md)を参照する。
 
 ## 読者と目的
 
