@@ -1,58 +1,123 @@
-# iPhone → Minutes議事録 → Notion 会話ログ
+# iPhoneの録音から、Notionに議事録を残す
 
-この版は **iPhone録音 → iCloud同期 → Macの変更版Minutesで議事録生成 → Notion保存・読み戻し** を実装しています。2026-10-27に新方式の常駐workerを起動し、実行先とheartbeatの継続を確認しました。新しい実録音からNotion保存までの一連の確認は未実施です。[検証記録](docs/work/verification.md)で実施範囲を確認できます。
+iPhoneで録音した会話をMacが自動で処理し、Notionに議事録を保存するツールです。
 
-## 導入と切替
+**iPhoneで録音 → iCloudで同期 → Macで議事録を作成 → Notionで読む**
 
-本版には逐語録を保持する変更版Minutesが必要です。通常installerの公式stock binaryのままでは生成を開始できません。新規導入は[初回セットアップ](docs/operations/setup.md)、既存環境は[Minutes切替手順](docs/operations/minutes-cutover.md)に従い、ローカルarchive導入、`minutes_bin`の明示変更、認識・話者分離モデル、専用ChatGPT認証、Notion先を準備してから単一workerを起動してください。
+Notionには、録音ごとに1ページを作ります。決定事項、TODO（やること）、誰が何を話したかが分かる議事メモを残します。議事メモは、発言の順番や内容を保ちながら読みやすく整えます。
 
-日常操作はiPhoneのJust Press Recordで録音し、完成した議事録をNotionで読むことです。録音ごとの名前登録・確認回答・手動訂正は不要です。[iPhone設定](docs/operations/iphone.md)は入力の案内です。
+初めて使う場合は[必要なもの](#必要なもの)から、設定済みの場合は[普段の使い方](#普段の使い方)から進めてください。
 
-## 処理と出力
+> この版の動作確認：Mac側の自動処理の起動は確認済みです。新しい実録音からNotion保存までを通して確認する試験は未実施です。実施済みの内容は[検証記録](docs/work/verification.md)を参照してください。
 
-1. JPRの同期とファイルの安定を確認し、ハッシュで重複を除いてローカル原音を確保します。
-2. Minutesの`process`で文字起こし・話者分離・Codexによるまとめと逐語録を生成します。
-3. `get --json`のnative成果物を保存し、対応表から話者の表示名を適用します。名前不明なら匿名ラベル、分離できなければ話者不明を使います。
-4. 一録音をNotionの一ページへ分割保存し、階層・順序・全文を読み戻して一致後に完了します。
+## 必要なもの
 
-生の文字起こし、元の話者ラベルと名前の由来は内部へ保持します。本文・参加者・ToDo担当者に推定の注記を付けません。発言保持の要件は[業務フロー](docs/project/business_flow.md)、内部の責務は[アーキテクチャ](docs/project/architecture.md)を参照してください。合成試験は認識・話者推定の精度保証ではありません。
-
-Macの停止・スリープ・オフライン中は待機します。生成済み成果物は再利用し、Notionへの成否不明の書込みは照合して再開します。旧v1/v2議事録、投稿manifest、完成済みページ、旧非公開意図は保持します。
-
-## 保存先
-
-基準は設定の`paths.data`（通常`~/Library/Application Support/voice-minutes-pipeline`）です。
-
-| 場所 | 内容 |
+| 用意するもの | 用途 |
 | --- | --- |
-| `audio/` | 内容ハッシュ名の原音 |
-| `minutes_artifacts/` | `get --json`の保存済みsnapshot |
-| `meetings/`、`minutes/` | native Markdown・private状態・実効設定。`minutes/models/`はモデル |
-| `transcripts/`、`summaries/` | 旧成果物と互換読取り用データ。新旧の投稿manifestは`summaries/<id>.publish.json` |
-| `state.sqlite3` | 進捗・再試行・公開先・取り込み履歴。旧表も保持 |
-| `config.toml`、`minutes-config.toml` | 利用者設定と元native設定 |
-| `codex/` | 専用ChatGPT認証と隔離work領域。必要templateだけをbackup対象とする |
+| iPhoneと録音アプリ「Just Press Record」 | 会話を録音する |
+| iCloud Drive | iPhoneの録音をMacへ同期する |
+| Apple Silicon搭載のMac（Mシリーズ） | 録音を文字に起こし、議事録を作成する。処理中は起動・ログインしておく |
+| ChatGPTアカウント | 議事録の生成に使う。Mac上のコマンドツール「Codex CLI」から専用の領域へログインする |
+| Notionの保存先データベースと接続権限 | 完成した議事録を保存する |
 
-`.venv`、`.runtime`、音声、SQLite、ログ、認証はGit対象外です。原音や既存成果物の自動削除はありません。
+MacにはPython 3.11以上、Pythonの実行環境を管理するuv、Codex CLIを用意します。文字起こしと議事録作成を担当するソフト「Minutes」も、次の初回設定で導入します。
 
-## プライバシーと運用
+## 初回設定
 
-音声認識はMac内で行います。通常録音の文字起こしはMinutesから専用ChatGPT認証のCodexへ渡り、完成したまとめと逐語録をNotionへ送ります。iCloudには原音が同期されます。原音・生の文字起こし・内部由来情報を別途Notionへ公開せず、本文・認証を通常ログへ出しません。
+初回はMacのターミナルで設定します。以下は使い始めるまでの順番です。コマンドと設定項目は各リンク先にあります。**すでに導入済みの環境を更新する場合は、[Minutesの切替手順](docs/operations/minutes-cutover.md)を使ってください。**
 
-`cloud_enabled=false`は処理の保留であり、文字起こしだけの正常完了ではありません。旧`local-only`・private意図を持つデータは自動公開しません。新しい録音ごとのローカル専用分岐は設けません。送信済み内容は設定変更だけでは取り消せません。
+1. **Macの実行環境を準備します。** [環境と設定の準備](docs/operations/setup.md#1-環境と設定を準備する)に従い、必要なソフトと初期設定を用意します。インストーラーはダウンロードやファイル作成を行いますが、この段階では自動処理を起動しません。
+2. **このプロジェクト用の変更版Minutesを導入します。** [変更版Minutesの準備](docs/operations/setup.md#2-変更版minutesを準備する)に従い、文字起こし・話者判別に必要なモデルも確認します。**通常のインストーラーが用意する公式版だけでは、このプロジェクトの議事録は生成できません。**
+3. **Notionの保存先を設定します。** [Notionの設定](docs/operations/setup.md#3-notionの保存先を設定する)に従い、保存先のデータベースと接続権限を設定します。接続トークンはmacOSの認証情報保管機能であるKeychainへ登録します。トークンをチャットやコマンド引数へ貼り付けないでください。
+4. **専用認証と外部送信を設定します。** [認証と送信許可の設定](docs/operations/setup.md#4-専用認証と送信許可を確認する)に従います。送信を有効にする前に、[送信先と保存内容](#プライバシーと運用)、ChatGPT側の学習利用設定を確認してください。
+5. **iPhoneの録音を取り込む自動処理を開始します。** [iPhone入力への切替と起動確認](docs/operations/setup.md#5-jpr入力へ切り替えて起動を確認する)に従います。Just Press Recordの保存先はiCloud Driveを使います。入力の切替はMacの処理プログラムを起動するため、1〜4を済ませてから行ってください。
+
+設定後は、下の手順で録音し、Notionに議事録が保存されるところまで確認します。初回の入力切替コマンドは、録音のたびに実行する必要はありません。
+
+## 普段の使い方
+
+1. iPhoneのJust Press Recordで録音を始めます。
+2. 会話が終わったら録音を止めます。
+3. 初回設定で指定したNotionのデータベースを開き、録音に対応するページで議事録を読みます。
+
+録音を止めると、iCloud経由でMacへ音声が届きます。MacではMinutesが文字起こしと議事録作成を行い、このツールがNotionへ保存します。録音ごとの名前登録や確認への回答、Macでの手動訂正は不要です。
+
+自動処理には、Macが起動し、ユーザーがログインしている必要があります。スリープ中・電源が切れている間・オフライン中は待機し、復帰後に処理を続けます。認証切れなど、設定の修復が必要な場合は[運用・障害対応](docs/operations/README.md)を参照してください。
+
+### 完了の確認
+
+Notionのページに「記録を整理中」と表示されている間は、まだ保存途中です。全内容を保存し、保存した内容を読み返して確認できると、この表示が外れます。完成したページで決定事項・TODO・議事メモを確認してください。
+
+Macで処理状況を確かめる場合は、ターミナルの作業場所を導入時の`voice-minutes-pipeline`フォルダーにして実行します。
 
 ```sh
 ./scripts/vmp status
+```
+
+対象の録音が`done`なら保存・確認まで完了です。`publishing`はNotionへの保存・確認中です。
+
+## 議事録が届かないとき
+
+| 状況 | 最初に確認すること |
+| --- | --- |
+| 録音がMacに届かない | Just Press Recordの保存先がiCloud Driveになっているか。[iPhoneの録音設定](docs/operations/iphone.md)を確認する |
+| Macに録音はあるが、Notionに出ない | Macが起きていて通信できるか。[処理状況](#完了の確認)の`error_code`（エラーの種類）と`blocked`（処理の保留）を確認する |
+| Notionに「記録を整理中」と出ている | 保存・確認が続いている状態。長く変わらなければ[Notion保存の確認手順](docs/operations/README.md#notion保存の成否が不明な場合)を確認する |
+
+設定・必要なソフト・認証の準備状況は、同じフォルダーを作業場所にして次のコマンドで確認できます。
+
+```sh
 ./scripts/vmp healthcheck
 ```
 
-再試行・バックアップ・認証更新は[運用手順](docs/operations/README.md)、起動前の条件と戻し方は[切替手順](docs/operations/minutes-cutover.md)を参照してください。Notion先は既存のdatabase/data source設定を維持します。
+詳しいエラーの意味と再試行・認証更新・バックアップの手順は、[運用・障害対応](docs/operations/README.md)にあります。`healthcheck`の成功は、実際の録音から議事録を作成・保存できたことまでは示しません。
+
+## プライバシーと運用
+
+**音声から文字への変換はMac内で行います。議事録の作成と保存には、外部サービスへの送信が伴います。**
+
+| 送信先 | 送る内容 |
+| --- | --- |
+| iCloud | iPhoneで録音した元の音声 |
+| Codex（専用のChatGPT認証を使用） | 議事録を作るための文字起こし。Minutesから送信する |
+| Notion | 完成したまとめと、話者付きの詳しい議事メモ |
+
+元の音声、生の文字起こし、話者名を判断した根拠などの内部情報を、別途Notionへ公開することはありません。会話本文や認証情報は通常のログに出しません。
+
+新しい録音は、議事録作成からNotion保存まで進める運用です。設定の`cloud_enabled=false`は外部送信を止めて処理を保留するもので、文字起こしだけで完了する設定ではありません。以前に非公開（`local-only`など）を指定したデータは自動公開しません。**すでに送った内容は、設定を変えるだけでは取り消せません。**
+
+## 保存先
+
+元の音声や処理結果はMacにも保存します。標準の保存先は次のフォルダーです。設定の`paths.data`で変更できます。
+
+```text
+~/Library/Application Support/voice-minutes-pipeline
+```
+
+Finderでは「移動」→「フォルダへ移動」にこのパスを入力すると開けます。元の音声や作成済みの議事録は自動削除しません。容量の確認やバックアップは[運用手順](docs/operations/README.md#バックアップ移行)を参照してください。
+
+<details>
+<summary>保存フォルダーの内訳（調査・復旧用）</summary>
+
+| 場所 | 内容 |
+| --- | --- |
+| `audio/` | 元の音声。内容から計算した識別値をファイル名に使う |
+| `minutes_artifacts/` | Minutesから取得した処理結果（JSON形式） |
+| `meetings/`、`minutes/` | Minutesの議事録・非公開状態・実行用設定。`minutes/models/`には音声処理モデルを保存 |
+| `transcripts/`、`summaries/` | 旧形式の文字起こし・議事録。新旧のNotion送信内容と進捗は`summaries/<id>.publish.json`に保存 |
+| `state.sqlite3` | 処理状況、再試行、Notion保存先、取り込み履歴のデータベース。旧形式の記録も保持 |
+| `config.toml`、`minutes-config.toml` | このツールとMinutesの設定 |
+| `codex/` | 専用ChatGPT認証と作業領域。バックアップ対象は必要なテンプレートのみ |
+
+保存済みの生成結果は再利用し、Notionへの送信結果が不明な場合は、保存先と照合してから処理を再開します。旧形式の議事録・送信記録・完成済みページも保持します。詳しくは[保存と再開の仕組み](docs/project/sequence.md#保存と再開)を参照してください。
+
+`.venv`、`.runtime`、音声、データベース、ログ、認証情報はGitの管理対象に含めません。
+
+</details>
 
 ## 開発・確認
 
-保存済みの話者付き文字起こしから生成部分だけを試す場合は、[プロンプト実験の手順](docs/operations/minutes-preview.md)を参照してください。Whisper・話者分離を再実行せず、元成果物とNotionを保持して別の結果を保存します。
-
-Python 3.11以上、uvを使います。依存と設定の正本は`pyproject.toml`と`uv.lock`です。
+コードを変更するときの案内です。Python 3.11以上とuvを使い、依存するソフトと開発設定は`pyproject.toml`と`uv.lock`で管理します。
 
 ```sh
 uv sync --locked
@@ -60,6 +125,15 @@ make check
 make build
 ```
 
-`make check`はRuff・mypy・pytest、Markdownのリンクと見出し参照、workflowとshellの構文を確認します。ローカルにはlycheeとactionlintも必要です。個別コマンド・検査対象・実機確認との境界は[検証戦略](docs/development/testing_strategy.md)を参照してください。
+`make check`はコード・型・テスト、文書のリンクと見出し参照、自動検査の定義とシェルの構文を確認します。ローカルにはリンク検査用のlycheeと、自動検査の定義を調べるactionlintも必要です。`make build`はPythonの配布物を作ります。個別のコマンドと確認範囲は[検証戦略](docs/development/testing_strategy.md)を参照してください。
 
-[GitHub Actions](.github/workflows/checks.yml)はUbuntu / Python 3.11で同じ検査とビルドを実行する定義です。実行結果はGitHub側で確認します。pytestは代替Minutes実プロセス・FakeNotion・架空音声を使う試験を含みます。実録音・実生成・実Notion書込み・サービス切替は別検証です。[文書一覧](docs/README.md)・[作業記録](docs/work/README.md)から対象の正本を選んでください。
+[GitHub Actions](.github/workflows/checks.yml)はUbuntu / Python 3.11で同じ検査とビルドを実行する定義です。テストには代替Minutes・代替Notion・架空の音声を使います。テストの成功と、実録音・実サービス・Macの常駐処理の動作確認は別です。音声認識や話者名の推定精度を保証するものではありません。
+
+目的に応じて、次の文書を参照してください。
+
+| 知りたいこと | 参照先 |
+| --- | --- |
+| 完成する議事録の内容 | [業務フローと出力要件](docs/project/business_flow.md) |
+| 内部の役割や処理の順番 | [アーキテクチャ](docs/project/architecture.md)・[処理シーケンス](docs/project/sequence.md) |
+| 保存済み文字起こしで生成だけを試す方法 | [プロンプト実験](docs/operations/minutes-preview.md)。音声認識をやり直さず、元の結果とNotionを保持して別の結果を保存する |
+| その他の文書や過去の設計・計画 | [文書一覧](docs/README.md)・[作業記録](docs/work/README.md) |
